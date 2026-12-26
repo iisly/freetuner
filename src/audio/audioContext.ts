@@ -1,8 +1,7 @@
 type AudioContextConstructor = typeof AudioContext;
 
 let sharedCtx: AudioContext | null = null;
-let masterLimiter: DynamicsCompressorNode | null = null;
-let idleSuspendTimer: number | null = null;
+let masterInput: AudioNode | null = null;
 
 function getConstructor(): AudioContextConstructor {
   const win = window as Window & { webkitAudioContext?: AudioContextConstructor };
@@ -16,39 +15,39 @@ function getConstructor(): AudioContextConstructor {
 export function getAudioContext(): AudioContext {
   if (!sharedCtx || sharedCtx.state === 'closed') {
     const Ctor = getConstructor();
-    sharedCtx = new Ctor({ latencyHint: 'interactive' });
-    masterLimiter = null;
+    // Use balanced default buffer size to avoid underrun crackles during UI taps
+    sharedCtx = new Ctor();
+    masterInput = null;
   }
   return sharedCtx;
 }
 
 /**
- * Shared soft peak limiter protecting device speakers from clipping when
- * metronome and reference tones play simultaneously.
+ * Shared output chain: gentle 55 Hz highpass prevents sub-bass excursion on
+ * small device speakers, followed by a soft peak limiter to stop clipping.
  */
 export function getMasterOutput(ctx: AudioContext): AudioNode {
-  if (!masterLimiter || masterLimiter.context !== ctx) {
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -3;
-    limiter.knee.value = 6;
-    limiter.ratio.value = 12;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.08;
-    limiter.connect(ctx.destination);
-    masterLimiter = limiter;
-  }
-  return masterLimiter;
-}
+  if (!masterInput || masterInput.context !== ctx) {
+    const subFilter = ctx.createBiquadFilter();
+    subFilter.type = 'highpass';
+    subFilter.frequency.value = 55;
+    subFilter.Q.value = 0.5;
 
-function clearIdleSuspendTimer(): void {
-  if (idleSuspendTimer !== null) {
-    clearTimeout(idleSuspendTimer);
-    idleSuspendTimer = null;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.1;
+
+    subFilter.connect(limiter);
+    limiter.connect(ctx.destination);
+    masterInput = subFilter;
   }
+  return masterInput;
 }
 
 export async function ensureAudioContext(): Promise<AudioContext> {
-  clearIdleSuspendTimer();
   const ctx = getAudioContext();
   // Cast to string because iOS Safari can enter 'interrupted' outside standard TS union
   if ((ctx.state as string) !== 'running') {
@@ -57,23 +56,7 @@ export async function ensureAudioContext(): Promise<AudioContext> {
   return ctx;
 }
 
-export function scheduleSuspendIfIdle(
-  isAnythingActive: () => boolean,
-  delayMs = 2000,
-): void {
-  clearIdleSuspendTimer();
-  idleSuspendTimer = window.setTimeout(() => {
-    idleSuspendTimer = null;
-    if (!isAnythingActive() && sharedCtx && sharedCtx.state === 'running') {
-      void sharedCtx.suspend().catch(() => {
-        // ignore suspend errors
-      });
-    }
-  }, delayMs);
-}
-
 export function suspendAudioContextNow(): void {
-  clearIdleSuspendTimer();
   if (sharedCtx && sharedCtx.state === 'running') {
     void sharedCtx.suspend().catch(() => {
       // ignore suspend errors

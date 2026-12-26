@@ -1,10 +1,6 @@
 import './styles/main.css';
 import { registerSW } from 'virtual:pwa-register';
-import {
-  ensureAudioContext,
-  scheduleSuspendIfIdle,
-  suspendAudioContextNow,
-} from './audio/audioContext';
+import { ensureAudioContext, suspendAudioContextNow } from './audio/audioContext';
 import { midiToFrequency } from './audio/music';
 import { MetronomeEngine } from './audio/metronomeEngine';
 import { ToneEngine } from './audio/toneEngine';
@@ -70,17 +66,10 @@ const capoChipEl = root.querySelector<HTMLButtonElement>('.capo-chip')!;
 const settingsBtnEl = root.querySelector<HTMLButtonElement>('.settings-btn')!;
 const navTabs = root.querySelectorAll<HTMLButtonElement>('.nav-tab');
 
-function isAnyAudioActive(): boolean {
-  return tunerEngine.isRunning() || metronomeEngine.isRunning() || toneEngine.isActive();
-}
-
 function syncAudioResources(): void {
   const anyActive =
     tunerEngine.isRunning() || metronomeEngine.isRunning() || toneEngine.isPlaying();
   void wakeLock.setDesired(settings.wakeLock && anyActive);
-  if (!isAnyAudioActive()) {
-    scheduleSuspendIfIdle(isAnyAudioActive, 2000);
-  }
 }
 
 function updateNavDots(): void {
@@ -132,18 +121,11 @@ const metronomeEngine = new MetronomeEngine(
   },
 );
 
-const toneEngine = new ToneEngine(
-  (playing) => {
-    toneView.setPlaying(playing);
-    updateNavDots();
-    syncAudioResources();
-  },
-  () => {
-    if (!isAnyAudioActive()) {
-      scheduleSuspendIfIdle(isAnyAudioActive, 2000);
-    }
-  },
-);
+const toneEngine = new ToneEngine((playing) => {
+  toneView.setPlaying(playing);
+  updateNavDots();
+  syncAudioResources();
+});
 
 // Views
 const tunerView = new TunerView(

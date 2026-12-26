@@ -151,7 +151,11 @@ export class ToneView {
       this.callbacks.onTogglePlay();
     });
 
-    this.renderAll();
+    this.renderStrings();
+    this.renderNoteGrid();
+    this.renderModes();
+    this.renderWaveforms();
+    this.updateReadout();
   }
 
   setPlaying(playing: boolean): void {
@@ -164,8 +168,7 @@ export class ToneView {
       this.playBtnEl.classList.remove('active');
       this.playBtnEl.innerHTML = `${ICONS.play}<span>Play</span>`;
     }
-    this.renderStrings();
-    this.renderNoteGrid();
+    this.updateSelectionClasses();
   }
 
   setSettings(settings: {
@@ -173,10 +176,19 @@ export class ToneView {
     accidental: Accidental;
     presetId: string;
   }): void {
+    const stringsDirty =
+      this.capo !== settings.capo ||
+      this.accidental !== settings.accidental ||
+      this.presetId !== settings.presetId;
+    const notesDirty = this.accidental !== settings.accidental;
+
     this.capo = settings.capo;
     this.accidental = settings.accidental;
     this.presetId = settings.presetId;
-    this.renderAll();
+
+    if (stringsDirty) this.renderStrings();
+    if (notesDirty) this.renderNoteGrid();
+    this.updateReadout();
   }
 
   private getOctave(): number {
@@ -191,21 +203,37 @@ export class ToneView {
     const nextOct = Math.min(OCTAVE_MAX, Math.max(OCTAVE_MIN, this.getOctave() + delta));
     const nextMidi = (nextOct + 1) * 12 + this.getPitchClass();
     this.state.midi = nextMidi;
-    this.renderAll();
+    this.updateReadout();
+    this.updateSelectionClasses();
     this.callbacks.onSelectMidi(nextMidi, false);
   }
 
-  private renderAll(): void {
+  private updateReadout(): void {
     const note = midiToNoteName(this.state.midi, this.accidental);
     const freq = midiToFrequency(this.state.midi);
     this.noteNameEl.textContent = note.name;
     this.noteOctaveEl.textContent = String(note.octave);
     this.freqEl.textContent = `${freq.toFixed(1)} Hz`;
     this.octaveValueEl.textContent = String(this.getOctave());
-    this.renderStrings();
-    this.renderNoteGrid();
-    this.renderModes();
-    this.renderWaveforms();
+  }
+
+  private updateSelectionClasses(): void {
+    const activePc = this.getPitchClass();
+    this.stringsGridEl
+      .querySelectorAll<HTMLButtonElement>('.tone-string-btn')
+      .forEach((btn) => {
+        const midi = Number(btn.dataset.midi);
+        const isSelected = this.state.midi === midi;
+        btn.classList.toggle('active', isSelected);
+        btn.classList.toggle('playing', isSelected && this.playing);
+      });
+
+    this.noteGridEl.querySelectorAll<HTMLButtonElement>('.note-pad').forEach((btn) => {
+      const pc = Number(btn.dataset.pc);
+      const isSelected = pc === activePc;
+      btn.classList.toggle('active', isSelected);
+      btn.classList.toggle('playing', isSelected && this.playing);
+    });
   }
 
   private renderStrings(): void {
@@ -218,12 +246,10 @@ export class ToneView {
 
     for (const s of strings) {
       const note = midiToNoteName(s.midi, this.accidental);
-      const isSelected = this.state.midi === s.midi;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `tone-string-btn${isSelected ? ' active' : ''}${
-        isSelected && this.playing ? ' playing' : ''
-      }`;
+      btn.className = 'tone-string-btn';
+      btn.dataset.midi = String(s.midi);
       btn.innerHTML = `
         <span class="string-num">${s.stringNumber}</span>
         <span class="string-note">${note.name}</span>
@@ -234,34 +260,35 @@ export class ToneView {
           return;
         }
         this.state.midi = s.midi;
-        this.renderAll();
+        this.updateReadout();
+        this.updateSelectionClasses();
         this.callbacks.onSelectMidi(s.midi, true);
       });
       this.stringsGridEl.appendChild(btn);
     }
+    this.updateSelectionClasses();
   }
 
   private renderNoteGrid(): void {
     const names = getNoteNames(this.accidental);
-    const activePc = this.getPitchClass();
     this.noteGridEl.innerHTML = '';
 
     names.forEach((name, pc) => {
-      const isSelected = pc === activePc;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `note-pad${isSelected ? ' active' : ''}${
-        isSelected && this.playing ? ' playing' : ''
-      }`;
+      btn.className = 'note-pad';
+      btn.dataset.pc = String(pc);
       btn.textContent = name;
       btn.addEventListener('click', () => {
         const nextMidi = (this.getOctave() + 1) * 12 + pc;
         this.state.midi = nextMidi;
-        this.renderAll();
+        this.updateReadout();
+        this.updateSelectionClasses();
         this.callbacks.onSelectMidi(nextMidi, false);
       });
       this.noteGridEl.appendChild(btn);
     });
+    this.updateSelectionClasses();
   }
 
   private renderModes(): void {
