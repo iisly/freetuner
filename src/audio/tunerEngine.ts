@@ -13,10 +13,25 @@ export const SENSITIVITY_THRESHOLDS: Record<Sensitivity, number> = {
 export interface TunerCallbacks {
   onPitch: (result: PitchResult | null, isHeld: boolean) => void;
   onStateChange: (status: TunerStatus, errorMessage?: string) => void;
+  onSignalLevel?: (rms: number) => void;
 }
 
 const HOLD_DURATION_MS = 600;
 const FFT_SIZE = 4096;
+
+function computeRms(buffer: Float32Array): number {
+  const n = buffer.length;
+  if (n === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += buffer[i];
+  const mean = sum / n;
+  let energy = 0;
+  for (let i = 0; i < n; i++) {
+    const v = buffer[i] - mean;
+    energy += v * v;
+  }
+  return Math.sqrt(energy / n);
+}
 
 export class TunerEngine {
   private readonly callbacks: TunerCallbacks;
@@ -56,10 +71,7 @@ export class TunerEngine {
     this.setStatus('starting');
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      this.setStatus(
-        'error',
-        '마이크를 사용할 수 없는 환경입니다. HTTPS 또는 지원 브라우저에서 열어주세요.',
-      );
+      this.setStatus('error', 'Mic unavailable (HTTPS required).');
       return;
     }
 
@@ -124,6 +136,7 @@ export class TunerEngine {
     if (this.status !== 'idle') {
       this.setStatus('idle');
     }
+    this.callbacks.onSignalLevel?.(0);
     this.callbacks.onPitch(null, false);
   }
 
@@ -138,6 +151,9 @@ export class TunerEngine {
       threshold: 0.15,
       rmsThreshold: SENSITIVITY_THRESHOLDS[this.sensitivity],
     });
+
+    const rms = raw ? raw.rms : computeRms(this.buffer);
+    this.callbacks.onSignalLevel?.(rms);
 
     const now = performance.now();
     if (raw) {
@@ -198,14 +214,14 @@ function formatMicError(err: unknown): string {
   if (err && typeof err === 'object' && 'name' in err) {
     const name = String((err as { name: unknown }).name);
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-      return '마이크 권한이 거부되었습니다. 브라우저 설정에서 마이크를 허용해주세요.';
+      return 'Mic access denied.';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return '연결된 마이크를 찾을 수 없습니다.';
+      return 'No microphone found.';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError') {
-      return '마이크가 다른 앱에서 사용 중입니다.';
+      return 'Microphone in use.';
     }
   }
-  return '마이크를 시작하지 못했습니다. 다시 시도해주세요.';
+  return 'Could not start microphone.';
 }

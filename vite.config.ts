@@ -15,8 +15,9 @@ export default defineConfig({
       manifest: {
         name: 'freetuner',
         short_name: 'freetuner',
-        description: '광고 없는 초경량 기타 튜너 & 메트로놈',
-        lang: 'ko',
+        description:
+          'Ad-free, ultra-lightweight guitar tuner, metronome & reference tone PWA',
+        lang: 'en',
         theme_color: '#0B0C0E',
         background_color: '#0B0C0E',
         display: 'standalone',

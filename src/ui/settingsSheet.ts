@@ -4,6 +4,7 @@ import { ICONS } from './icons';
 
 export interface SheetSettings {
   a4Hz: number;
+  capo: number;
   accidental: Accidental;
   sensitivity: Sensitivity;
   wakeLock: boolean;
@@ -14,6 +15,10 @@ export interface SettingsSheetCallbacks {
   onChange: (next: SheetSettings) => void;
 }
 
+function formatCapo(fret: number): string {
+  return fret <= 0 ? 'Off' : `Fret ${fret}`;
+}
+
 export class SettingsSheet {
   readonly el: HTMLElement;
   private state: SheetSettings;
@@ -21,6 +26,7 @@ export class SettingsSheet {
   private readonly callbacks: SettingsSheetCallbacks;
 
   private readonly a4ReadoutEl: HTMLElement;
+  private readonly capoReadoutEl: HTMLElement;
   private readonly accSegEl: HTMLElement;
   private readonly sensSegEl: HTMLElement;
   private readonly wakeSwitchEl: HTMLButtonElement;
@@ -39,46 +45,44 @@ export class SettingsSheet {
     this.el.className = 'sheet-backdrop';
     this.el.setAttribute('aria-hidden', 'true');
     this.el.innerHTML = `
-      <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="설정">
+      <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="sheet-header">
-          <span class="sheet-title">설정</span>
-          <button type="button" class="icon-btn close-btn" aria-label="닫기">${ICONS.close}</button>
+          <span class="sheet-title">Settings</span>
+          <button type="button" class="icon-btn close-btn" aria-label="Close settings">${ICONS.close}</button>
         </div>
         <div class="sheet-list">
           <div class="sheet-row">
-            <div class="sheet-row-info">
-              <span class="sheet-row-title">기준음 (A4)</span>
-              <span class="sheet-row-desc">기본 440Hz (430–450Hz)</span>
-            </div>
+            <span class="sheet-row-title">A4 Pitch</span>
             <div class="a4-control">
-              <button type="button" class="mini-btn a4-dec">−</button>
-              <button type="button" class="a4-readout tabular" title="440Hz로 초기화">${this.state.a4Hz}Hz</button>
-              <button type="button" class="mini-btn a4-inc">+</button>
+              <button type="button" class="mini-btn a4-dec" aria-label="Decrease A4">−</button>
+              <button type="button" class="a4-readout tabular" title="Reset to 440 Hz">${this.state.a4Hz}Hz</button>
+              <button type="button" class="mini-btn a4-inc" aria-label="Increase A4">+</button>
             </div>
           </div>
 
           <div class="sheet-row">
-            <div class="sheet-row-info">
-              <span class="sheet-row-title">음명 표기</span>
-              <span class="sheet-row-desc">올림표 / 내림표</span>
+            <span class="sheet-row-title">Capo</span>
+            <div class="a4-control">
+              <button type="button" class="mini-btn capo-dec" aria-label="Decrease capo fret">−</button>
+              <button type="button" class="a4-readout tabular capo-readout" title="Reset capo">${formatCapo(this.state.capo)}</button>
+              <button type="button" class="mini-btn capo-inc" aria-label="Increase capo fret">+</button>
             </div>
+          </div>
+
+          <div class="sheet-row">
+            <span class="sheet-row-title">Notation</span>
             <div class="segmented acc-seg"></div>
           </div>
 
           <div class="sheet-row">
-            <div class="sheet-row-info">
-              <span class="sheet-row-title">마이크 감도</span>
-              <span class="sheet-row-desc">시끄러운 환경에서는 낮음 추천</span>
-            </div>
+            <span class="sheet-row-title">Sensitivity</span>
             <div class="segmented sens-seg"></div>
           </div>
 
           <div class="sheet-row">
             <div class="sheet-row-info">
-              <span class="sheet-row-title">화면 꺼짐 방지</span>
-              <span class="sheet-row-desc">${
-                wakeLockSupported ? '튜너·메트로놈 사용 중 화면 유지' : '현재 브라우저에서 미지원'
-              }</span>
+              <span class="sheet-row-title">Wake Lock</span>
+              ${wakeLockSupported ? '' : '<span class="sheet-row-desc">Unsupported</span>'}
             </div>
             <button type="button" class="switch wake-switch" role="switch" aria-checked="${this.state.wakeLock}" ${
               wakeLockSupported ? '' : 'disabled'
@@ -86,10 +90,7 @@ export class SettingsSheet {
           </div>
 
           <div class="sheet-row">
-            <div class="sheet-row-info">
-              <span class="sheet-row-title">정음 진동 피드백</span>
-              <span class="sheet-row-desc">정확히 맞을 때 짧은 진동</span>
-            </div>
+            <span class="sheet-row-title">Haptics</span>
             <button type="button" class="switch haptic-switch" role="switch" aria-checked="${this.state.haptic}"></button>
           </div>
         </div>
@@ -97,6 +98,7 @@ export class SettingsSheet {
     `;
 
     this.a4ReadoutEl = this.el.querySelector('.a4-readout')!;
+    this.capoReadoutEl = this.el.querySelector('.capo-readout')!;
     this.accSegEl = this.el.querySelector('.acc-seg')!;
     this.sensSegEl = this.el.querySelector('.sens-seg')!;
     this.wakeSwitchEl = this.el.querySelector('.wake-switch')!;
@@ -115,6 +117,16 @@ export class SettingsSheet {
     });
     this.a4ReadoutEl.addEventListener('click', () => {
       this.setA4(440);
+    });
+
+    this.el.querySelector('.capo-dec')!.addEventListener('click', () => {
+      this.setCapo(this.state.capo - 1);
+    });
+    this.el.querySelector('.capo-inc')!.addEventListener('click', () => {
+      this.setCapo(this.state.capo + 1);
+    });
+    this.capoReadoutEl.addEventListener('click', () => {
+      this.setCapo(0);
     });
 
     this.wakeSwitchEl.addEventListener('click', () => {
@@ -152,6 +164,14 @@ export class SettingsSheet {
     this.emitChange();
   }
 
+  private setCapo(value: number): void {
+    const next = Math.min(7, Math.max(0, Math.round(value)));
+    if (next === this.state.capo) return;
+    this.state.capo = next;
+    this.capoReadoutEl.textContent = formatCapo(next);
+    this.emitChange();
+  }
+
   private renderAccidental(): void {
     this.accSegEl.innerHTML = '';
     const items: { id: Accidental; label: string }[] = [
@@ -176,9 +196,9 @@ export class SettingsSheet {
   private renderSensitivity(): void {
     this.sensSegEl.innerHTML = '';
     const items: { id: Sensitivity; label: string }[] = [
-      { id: 'low', label: '낮음' },
-      { id: 'medium', label: '보통' },
-      { id: 'high', label: '높음' },
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Med' },
+      { id: 'high', label: 'High' },
     ];
     for (const item of items) {
       const btn = document.createElement('button');

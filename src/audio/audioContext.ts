@@ -6,7 +6,7 @@ function getConstructor(): AudioContextConstructor {
   const win = window as Window & { webkitAudioContext?: AudioContextConstructor };
   const Ctor = window.AudioContext ?? win.webkitAudioContext;
   if (!Ctor) {
-    throw new Error('이 브라우저는 Web Audio API를 지원하지 않습니다.');
+    throw new Error('Web Audio API is not supported in this browser.');
   }
   return Ctor;
 }

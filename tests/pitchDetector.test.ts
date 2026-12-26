@@ -24,6 +24,7 @@ function makeHarmonicBuffer(freq: number, sampleRate: number, length = 4096): Fl
 }
 
 const GUITAR_FREQS = [
+  { name: 'C2 (Drop C)', hz: 65.4064 },
   { name: 'D2 (Drop D)', hz: 73.4162 },
   { name: 'E2 (6th)', hz: 82.4069 },
   { name: 'A2 (5th)', hz: 110.0 },

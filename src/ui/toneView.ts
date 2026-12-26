@@ -1,23 +1,26 @@
 import {
+  applyCapo,
   getNoteNames,
   getPresetById,
   midiToFrequency,
   midiToNoteName,
   type Accidental,
 } from '../audio/music';
-import type { ToneWaveform } from '../audio/toneEngine';
+import type { ToneMode, ToneWaveform } from '../audio/toneEngine';
 import { ICONS } from './icons';
 
 export interface ToneState {
   midi: number;
   waveform: ToneWaveform;
   volume: number;
+  mode: ToneMode;
 }
 
 export interface ToneViewCallbacks {
   onTogglePlay: () => void;
   onSelectMidi: (midi: number, startIfStopped?: boolean) => void;
   onWaveformChange: (waveform: ToneWaveform) => void;
+  onModeChange: (mode: ToneMode) => void;
   onVolumeChange: (volume: number) => void;
 }
 
@@ -28,6 +31,7 @@ export class ToneView {
   readonly el: HTMLElement;
   private state: ToneState;
   private a4Hz: number;
+  private capo: number;
   private accidental: Accidental;
   private presetId: string;
   private playing = false;
@@ -40,6 +44,7 @@ export class ToneView {
   private readonly stringsGridEl: HTMLElement;
   private readonly noteGridEl: HTMLElement;
   private readonly octaveValueEl: HTMLElement;
+  private readonly modeSegEl: HTMLElement;
   private readonly waveformSegEl: HTMLElement;
   private readonly volumeSliderEl: HTMLInputElement;
   private readonly playBtnEl: HTMLButtonElement;
@@ -48,6 +53,7 @@ export class ToneView {
     initial: {
       state: ToneState;
       a4Hz: number;
+      capo: number;
       accidental: Accidental;
       presetId: string;
     },
@@ -55,6 +61,7 @@ export class ToneView {
   ) {
     this.state = { ...initial.state };
     this.a4Hz = initial.a4Hz;
+    this.capo = initial.capo;
     this.accidental = initial.accidental;
     this.presetId = initial.presetId;
     this.callbacks = callbacks;
@@ -71,26 +78,30 @@ export class ToneView {
       </div>
 
       <div>
-        <div class="section-label strings-label">기타 개방현 (Standard)</div>
+        <div class="section-label strings-label">Standard</div>
         <div class="tone-strings-grid"></div>
       </div>
 
       <div>
-        <div class="section-label">크로매틱 음 선택</div>
+        <div class="section-label">Notes</div>
         <div class="tone-grid"></div>
       </div>
 
       <div class="controls-card">
         <div class="octave-row">
-          <span class="control-label">옥타브</span>
+          <span class="control-label">Octave</span>
           <div class="a4-control">
-            <button type="button" class="mini-btn oct-dec">−</button>
+            <button type="button" class="mini-btn oct-dec" aria-label="Decrease octave">−</button>
             <span class="a4-readout tabular oct-val">4</span>
-            <button type="button" class="mini-btn oct-inc">+</button>
+            <button type="button" class="mini-btn oct-inc" aria-label="Increase octave">+</button>
           </div>
         </div>
         <div class="control-group">
-          <span class="control-label">파형</span>
+          <span class="control-label">Mode</span>
+          <div class="segmented mode-seg"></div>
+        </div>
+        <div class="control-group">
+          <span class="control-label">Tone</span>
           <div class="segmented wf-seg"></div>
         </div>
         <div class="volume-row">
@@ -101,7 +112,7 @@ export class ToneView {
             min="0"
             max="100"
             value="${Math.round(this.state.volume * 100)}"
-            aria-label="기준음 볼륨"
+            aria-label="Reference tone volume"
           />
         </div>
       </div>
@@ -109,7 +120,7 @@ export class ToneView {
       <div class="tone-footer">
         <button type="button" class="primary-btn play-btn">
           ${ICONS.play}
-          <span>기준음 재생</span>
+          <span>Play</span>
         </button>
       </div>
     `;
@@ -121,6 +132,7 @@ export class ToneView {
     this.stringsGridEl = this.el.querySelector('.tone-strings-grid')!;
     this.noteGridEl = this.el.querySelector('.tone-grid')!;
     this.octaveValueEl = this.el.querySelector('.oct-val')!;
+    this.modeSegEl = this.el.querySelector('.mode-seg')!;
     this.waveformSegEl = this.el.querySelector('.wf-seg')!;
     this.volumeSliderEl = this.el.querySelector('.vol-slider')!;
     this.playBtnEl = this.el.querySelector('.play-btn')!;
@@ -150,17 +162,23 @@ export class ToneView {
     this.noteNameEl.classList.toggle('playing', playing);
     if (playing) {
       this.playBtnEl.classList.add('active');
-      this.playBtnEl.innerHTML = `${ICONS.stop}<span>정지</span>`;
+      this.playBtnEl.innerHTML = `${ICONS.stop}<span>Stop</span>`;
     } else {
       this.playBtnEl.classList.remove('active');
-      this.playBtnEl.innerHTML = `${ICONS.play}<span>기준음 재생</span>`;
+      this.playBtnEl.innerHTML = `${ICONS.play}<span>Play</span>`;
     }
     this.renderStrings();
     this.renderNoteGrid();
   }
 
-  setSettings(settings: { a4Hz: number; accidental: Accidental; presetId: string }): void {
+  setSettings(settings: {
+    a4Hz: number;
+    capo: number;
+    accidental: Accidental;
+    presetId: string;
+  }): void {
     this.a4Hz = settings.a4Hz;
+    this.capo = settings.capo;
     this.accidental = settings.accidental;
     this.presetId = settings.presetId;
     this.renderAll();
@@ -191,16 +209,19 @@ export class ToneView {
     this.octaveValueEl.textContent = String(this.getOctave());
     this.renderStrings();
     this.renderNoteGrid();
+    this.renderModes();
     this.renderWaveforms();
   }
 
   private renderStrings(): void {
     const preset = getPresetById(this.presetId);
     const effective = preset.strings.length > 0 ? preset : getPresetById('standard');
-    this.stringsLabelEl.textContent = `기타 개방현 (${effective.label})`;
+    const strings = applyCapo(effective.strings, this.capo);
+    const capoSuffix = this.capo > 0 ? ` · Capo ${this.capo}` : '';
+    this.stringsLabelEl.textContent = `${effective.label}${capoSuffix}`;
     this.stringsGridEl.innerHTML = '';
 
-    for (const s of effective.strings) {
+    for (const s of strings) {
       const note = midiToNoteName(s.midi, this.accidental);
       const isSelected = this.state.midi === s.midi;
       const btn = document.createElement('button');
@@ -248,11 +269,32 @@ export class ToneView {
     });
   }
 
+  private renderModes(): void {
+    this.modeSegEl.innerHTML = '';
+    const options: { id: ToneMode; label: string }[] = [
+      { id: 'drone', label: 'Drone' },
+      { id: 'pluck', label: 'Pluck' },
+    ];
+    for (const opt of options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `seg-btn${this.state.mode === opt.id ? ' active' : ''}`;
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => {
+        if (this.state.mode === opt.id) return;
+        this.state.mode = opt.id;
+        this.renderModes();
+        this.callbacks.onModeChange(opt.id);
+      });
+      this.modeSegEl.appendChild(btn);
+    }
+  }
+
   private renderWaveforms(): void {
     this.waveformSegEl.innerHTML = '';
     const options: { id: ToneWaveform; label: string }[] = [
-      { id: 'triangle', label: 'Triangle' },
-      { id: 'sine', label: 'Sine' },
+      { id: 'warm', label: 'Warm' },
+      { id: 'pure', label: 'Pure' },
     ];
     for (const opt of options) {
       const btn = document.createElement('button');

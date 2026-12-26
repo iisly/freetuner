@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TUNING_PRESETS,
+  applyCapo,
   centsBetween,
   findClosestString,
   frequencyToMidi,
@@ -57,9 +58,10 @@ describe('music helpers', () => {
       'drop-d',
       'eb-standard',
       'd-standard',
+      'drop-c',
       'open-g',
-      'dadgad',
       'open-d',
+      'dadgad',
     ]);
 
     for (const preset of TUNING_PRESETS) {
@@ -70,6 +72,22 @@ describe('music helpers', () => {
         expect(preset.strings.map((s) => s.stringNumber)).toEqual([6, 5, 4, 3, 2, 1]);
       }
     }
+  });
+
+  it('transposes guitar strings accurately with applyCapo', () => {
+    const standard = getPresetById('standard').strings;
+
+    const capo0 = applyCapo(standard, 0);
+    expect(capo0.map((s) => s.midi)).toEqual([40, 45, 50, 55, 59, 64]);
+    expect(capo0.map((s) => s.stringNumber)).toEqual([6, 5, 4, 3, 2, 1]);
+
+    const capo2 = applyCapo(standard, 2);
+    expect(capo2.map((s) => s.midi)).toEqual([42, 47, 52, 57, 61, 66]);
+    expect(capo2.map((s) => s.stringNumber)).toEqual([6, 5, 4, 3, 2, 1]);
+
+    const capo5 = applyCapo(standard, 5);
+    expect(capo5.map((s) => s.midi)).toEqual([45, 50, 55, 60, 64, 69]);
+    expect(capo5.map((s) => s.stringNumber)).toEqual([6, 5, 4, 3, 2, 1]);
   });
 
   it('finds closest string accurately for Standard and Drop D', () => {

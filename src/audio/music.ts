@@ -115,6 +115,15 @@ function makeStrings(midis: readonly number[]): TuningString[] {
   }));
 }
 
+export function applyCapo(
+  strings: readonly TuningString[],
+  capoFret: number,
+): TuningString[] {
+  const fret = Math.max(0, Math.round(capoFret));
+  if (fret === 0) return [...strings];
+  return strings.map((s) => ({ stringNumber: s.stringNumber, midi: s.midi + fret }));
+}
+
 export const TUNING_PRESETS: readonly TuningPreset[] = [
   {
     id: 'standard',
@@ -124,8 +133,8 @@ export const TUNING_PRESETS: readonly TuningPreset[] = [
   },
   {
     id: 'chromatic',
-    label: '크로매틱',
-    subtitle: 'Chromatic',
+    label: 'Chromatic',
+    subtitle: 'Any Note',
     strings: [],
   },
   {
@@ -147,22 +156,28 @@ export const TUNING_PRESETS: readonly TuningPreset[] = [
     strings: makeStrings([38, 43, 48, 53, 57, 62]),
   },
   {
+    id: 'drop-c',
+    label: 'Drop C',
+    subtitle: 'C G C F A D',
+    strings: makeStrings([36, 43, 48, 53, 57, 62]),
+  },
+  {
     id: 'open-g',
     label: 'Open G',
     subtitle: 'D G D G B D',
     strings: makeStrings([38, 43, 50, 55, 59, 62]),
   },
   {
-    id: 'dadgad',
-    label: 'DADGAD',
-    subtitle: 'D A D G A D',
-    strings: makeStrings([38, 45, 50, 55, 57, 62]),
-  },
-  {
     id: 'open-d',
     label: 'Open D',
     subtitle: 'D A D F♯ A D',
     strings: makeStrings([38, 45, 50, 54, 57, 62]),
+  },
+  {
+    id: 'dadgad',
+    label: 'DADGAD',
+    subtitle: 'D A D G A D',
+    strings: makeStrings([38, 45, 50, 55, 57, 62]),
   },
 ];
 

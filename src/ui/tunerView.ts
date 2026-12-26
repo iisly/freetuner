@@ -1,5 +1,6 @@
 import {
   TUNING_PRESETS,
+  applyCapo,
   centsBetween,
   findClosestString,
   frequencyToNoteInfo,
@@ -7,6 +8,7 @@ import {
   midiToFrequency,
   midiToNoteName,
   type Accidental,
+  type TuningString,
 } from '../audio/music';
 import type { PitchResult } from '../audio/pitchDetector';
 import type { TunerStatus } from '../audio/tunerEngine';
@@ -18,10 +20,20 @@ export interface TunerViewCallbacks {
   onPreviewTone: (frequency: number) => void;
 }
 
+const TUNED_HOLD_MS = 550;
+
+function ordinalString(n: number): string {
+  if (n === 1) return '1st';
+  if (n === 2) return '2nd';
+  if (n === 3) return '3rd';
+  return `${n}th`;
+}
+
 export class TunerView {
   readonly el: HTMLElement;
   private readonly callbacks: TunerViewCallbacks;
   private a4Hz: number;
+  private capo: number;
   private accidental: Accidental;
   private presetId: string;
   private haptic: boolean;
@@ -31,25 +43,42 @@ export class TunerView {
   private wasInTune = false;
   private lastHapticAt = 0;
 
+  // Tuned-string tracking (checkmarks when held in tune for TUNED_HOLD_MS)
+  private readonly tunedStrings = new Set<number>();
+  private inTuneStringIdx: number | null = null;
+  private inTuneSince = 0;
+
   private readonly stageEl: HTMLElement;
   private readonly needleGroupEl: SVGGElement;
   private readonly noteNameEl: HTMLElement;
   private readonly noteOctaveEl: HTMLElement;
+  private readonly cueFlatEl: HTMLElement;
+  private readonly cueSharpEl: HTMLElement;
   private readonly statusBadgeEl: HTMLElement;
   private readonly hzValueEl: HTMLElement;
+  private readonly signalFillEl: HTMLElement;
   private readonly presetBarEl: HTMLElement;
   private readonly stringsPanelEl: HTMLElement;
   private readonly stringsRowEl: HTMLElement;
-  private readonly stringsHintTextEl: HTMLElement;
+  private readonly modeChipEl: HTMLButtonElement;
+  private readonly clearChecksBtnEl: HTMLButtonElement;
   private readonly previewBtnEl: HTMLButtonElement;
+  private readonly previewLabelEl: HTMLElement;
   private readonly errorBannerEl: HTMLElement;
   private readonly micBtnEl: HTMLButtonElement;
 
   constructor(
-    initial: { a4Hz: number; accidental: Accidental; presetId: string; haptic: boolean },
+    initial: {
+      a4Hz: number;
+      capo: number;
+      accidental: Accidental;
+      presetId: string;
+      haptic: boolean;
+    },
     callbacks: TunerViewCallbacks,
   ) {
     this.a4Hz = initial.a4Hz;
+    this.capo = initial.capo;
     this.accidental = initial.accidental;
     this.presetId = initial.presetId;
     this.haptic = initial.haptic;
@@ -58,7 +87,7 @@ export class TunerView {
     this.el = document.createElement('section');
     this.el.className = 'view tuner-view';
     this.el.innerHTML = `
-      <div class="preset-bar" role="tablist" aria-label="튜닝 프리셋"></div>
+      <div class="preset-bar" role="tablist" aria-label="Tuning presets"></div>
 
       <div class="tuner-stage" data-state="idle" data-held="false">
         <div class="tuner-glow"></div>
@@ -75,13 +104,20 @@ export class TunerView {
         </div>
 
         <div class="note-readout">
-          <div class="note-display">
-            <span class="note-name">—</span>
-            <span class="note-octave"></span>
+          <div class="tune-cues" aria-hidden="true">
+            <span class="tune-cue cue-flat">♭</span>
+            <div class="note-display">
+              <span class="note-name">—</span>
+              <span class="note-octave"></span>
+            </div>
+            <span class="tune-cue cue-sharp">♯</span>
           </div>
           <div class="readout-meta">
-            <span class="status-badge tabular">대기 중</span>
+            <span class="status-badge tabular">Ready</span>
             <span class="hz-value tabular">— Hz</span>
+          </div>
+          <div class="signal-meter" aria-hidden="true">
+            <div class="signal-meter-fill"></div>
           </div>
         </div>
       </div>
@@ -89,10 +125,15 @@ export class TunerView {
       <div class="strings-panel">
         <div class="strings-row"></div>
         <div class="strings-hint">
-          <span class="strings-hint-text">줄을 탭하면 고정 · 다시 탭하면 자동</span>
-          <button type="button" class="preview-tone-btn" disabled>
+          <div class="strings-hint-left">
+            <button type="button" class="mode-chip" disabled>Auto</button>
+            <button type="button" class="clear-checks-btn hidden" aria-label="Clear tuned marks" title="Clear">
+              ${ICONS.reset}
+            </button>
+          </div>
+          <button type="button" class="preview-tone-btn">
             ${ICONS.volume}
-            <span>기준음</span>
+            <span class="preview-label">E2</span>
           </button>
         </div>
       </div>
@@ -101,7 +142,7 @@ export class TunerView {
         <div class="error-banner hidden" role="alert"></div>
         <button type="button" class="primary-btn mic-btn">
           ${ICONS.mic}
-          <span>튜닝 시작</span>
+          <span>Tune</span>
         </button>
       </div>
     `;
@@ -110,13 +151,18 @@ export class TunerView {
     this.needleGroupEl = this.el.querySelector('.gauge-needle-group')!;
     this.noteNameEl = this.el.querySelector('.note-name')!;
     this.noteOctaveEl = this.el.querySelector('.note-octave')!;
+    this.cueFlatEl = this.el.querySelector('.cue-flat')!;
+    this.cueSharpEl = this.el.querySelector('.cue-sharp')!;
     this.statusBadgeEl = this.el.querySelector('.status-badge')!;
     this.hzValueEl = this.el.querySelector('.hz-value')!;
+    this.signalFillEl = this.el.querySelector('.signal-meter-fill')!;
     this.presetBarEl = this.el.querySelector('.preset-bar')!;
     this.stringsPanelEl = this.el.querySelector('.strings-panel')!;
     this.stringsRowEl = this.el.querySelector('.strings-row')!;
-    this.stringsHintTextEl = this.el.querySelector('.strings-hint-text')!;
+    this.modeChipEl = this.el.querySelector('.mode-chip')!;
+    this.clearChecksBtnEl = this.el.querySelector('.clear-checks-btn')!;
     this.previewBtnEl = this.el.querySelector('.preview-tone-btn')!;
+    this.previewLabelEl = this.el.querySelector('.preview-label')!;
     this.errorBannerEl = this.el.querySelector('.error-banner')!;
     this.micBtnEl = this.el.querySelector('.mic-btn')!;
 
@@ -126,6 +172,29 @@ export class TunerView {
 
     this.micBtnEl.addEventListener('click', () => this.callbacks.onToggleMic());
     this.previewBtnEl.addEventListener('click', () => this.playActiveStringPreview());
+    this.modeChipEl.addEventListener('click', () => {
+      if (this.lockedStringIndex !== null) {
+        this.lockedStringIndex = null;
+        this.updateStringHighlights(false);
+        this.updatePreviewButton();
+      }
+    });
+    this.clearChecksBtnEl.addEventListener('click', () => {
+      this.clearTunedStrings();
+    });
+  }
+
+  private getEffectiveStrings(): TuningString[] {
+    const preset = getPresetById(this.presetId);
+    if (preset.strings.length === 0) return [];
+    return applyCapo(preset.strings, this.capo);
+  }
+
+  private clearTunedStrings(): void {
+    this.tunedStrings.clear();
+    this.inTuneStringIdx = null;
+    this.inTuneSince = 0;
+    this.updateStringHighlights(false);
   }
 
   private renderGaugeTicks(): void {
@@ -177,6 +246,7 @@ export class TunerView {
         this.presetId = preset.id;
         this.lockedStringIndex = null;
         this.activeStringIndex = null;
+        this.clearTunedStrings();
         this.renderPresets();
         this.renderStrings();
         this.callbacks.onPresetChange(preset.id);
@@ -186,8 +256,8 @@ export class TunerView {
   }
 
   private renderStrings(): void {
-    const preset = getPresetById(this.presetId);
-    if (preset.strings.length === 0) {
+    const strings = this.getEffectiveStrings();
+    if (strings.length === 0) {
       this.stringsPanelEl.classList.add('hidden');
       this.lockedStringIndex = null;
       this.activeStringIndex = null;
@@ -197,14 +267,16 @@ export class TunerView {
     this.stringsPanelEl.classList.remove('hidden');
     this.stringsRowEl.innerHTML = '';
 
-    preset.strings.forEach((s, idx) => {
+    strings.forEach((s, idx) => {
       const note = midiToNoteName(s.midi, this.accidental);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'string-btn';
       btn.dataset.index = String(idx);
+      btn.setAttribute('aria-label', `${ordinalString(s.stringNumber)} string ${note.label}`);
       btn.innerHTML = `
-        <span class="string-lock">${ICONS.lock}</span>
+        <span class="string-check" aria-hidden="true">${ICONS.check}</span>
+        <span class="string-lock" aria-hidden="true">${ICONS.lock}</span>
         <span class="string-num">${s.stringNumber}</span>
         <span class="string-note">${note.name}</span>
       `;
@@ -226,56 +298,78 @@ export class TunerView {
   }
 
   private updateStringHighlights(inTune: boolean): void {
+    const strings = this.getEffectiveStrings();
     const buttons = this.stringsRowEl.querySelectorAll<HTMLButtonElement>('.string-btn');
     const selectedIdx = this.lockedStringIndex ?? this.activeStringIndex;
 
     buttons.forEach((btn, idx) => {
       const isLocked = this.lockedStringIndex === idx;
       const isActive = selectedIdx === idx;
+      const isTuned = this.tunedStrings.has(idx);
       btn.classList.toggle('locked', isLocked);
       btn.classList.toggle('active', isActive);
       btn.classList.toggle('in-tune', isActive && inTune);
+      btn.classList.toggle('tuned', isTuned);
     });
 
-    if (this.lockedStringIndex !== null) {
-      const preset = getPresetById(this.presetId);
-      const target = preset.strings[this.lockedStringIndex];
-      if (target) {
-        const note = midiToNoteName(target.midi, this.accidental);
-        this.stringsHintTextEl.textContent = `${target.stringNumber}번줄 (${note.label}) 고정됨`;
-        return;
-      }
+    this.clearChecksBtnEl.classList.toggle('hidden', this.tunedStrings.size === 0);
+
+    if (this.lockedStringIndex !== null && strings[this.lockedStringIndex]) {
+      const target = strings[this.lockedStringIndex];
+      const note = midiToNoteName(target.midi, this.accidental);
+      this.modeChipEl.textContent = `${note.label} · Auto`;
+      this.modeChipEl.classList.add('locked');
+      this.modeChipEl.disabled = false;
+      return;
     }
-    this.stringsHintTextEl.textContent = '줄을 탭하면 고정 · 다시 탭하면 자동';
+
+    this.modeChipEl.textContent = 'Auto';
+    this.modeChipEl.classList.remove('locked');
+    this.modeChipEl.disabled = true;
+  }
+
+  private getPreviewStringIndex(strings: readonly TuningString[]): number {
+    if (this.lockedStringIndex !== null && strings[this.lockedStringIndex]) {
+      return this.lockedStringIndex;
+    }
+    if (this.activeStringIndex !== null && strings[this.activeStringIndex]) {
+      return this.activeStringIndex;
+    }
+    return 0; // default to 6th (lowest) string so reference playback works anytime
   }
 
   private updatePreviewButton(): void {
-    const preset = getPresetById(this.presetId);
-    const idx = this.lockedStringIndex ?? this.activeStringIndex;
-    if (preset.strings.length === 0 || idx === null || !preset.strings[idx]) {
+    const strings = this.getEffectiveStrings();
+    if (strings.length === 0) {
       this.previewBtnEl.disabled = true;
       return;
     }
+    const idx = this.getPreviewStringIndex(strings);
+    const note = midiToNoteName(strings[idx].midi, this.accidental);
+    this.previewLabelEl.textContent = note.label;
     this.previewBtnEl.disabled = false;
   }
 
   private playActiveStringPreview(): void {
-    const preset = getPresetById(this.presetId);
-    const idx = this.lockedStringIndex ?? this.activeStringIndex;
-    if (idx === null || !preset.strings[idx]) return;
-    const freq = midiToFrequency(preset.strings[idx].midi, this.a4Hz);
+    const strings = this.getEffectiveStrings();
+    if (strings.length === 0) return;
+    const idx = this.getPreviewStringIndex(strings);
+    const freq = midiToFrequency(strings[idx].midi, this.a4Hz);
     this.callbacks.onPreviewTone(freq);
   }
 
   setSettings(settings: {
     a4Hz: number;
+    capo: number;
     accidental: Accidental;
     presetId: string;
     haptic: boolean;
   }): void {
     const presetChanged = this.presetId !== settings.presetId;
+    const capoChanged = this.capo !== settings.capo;
     const accidentalChanged = this.accidental !== settings.accidental;
     this.a4Hz = settings.a4Hz;
+    this.capo = settings.capo;
     this.accidental = settings.accidental;
     this.presetId = settings.presetId;
     this.haptic = settings.haptic;
@@ -285,7 +379,10 @@ export class TunerView {
       this.activeStringIndex = null;
       this.renderPresets();
     }
-    if (presetChanged || accidentalChanged) {
+    if (presetChanged || capoChanged) {
+      this.clearTunedStrings();
+    }
+    if (presetChanged || capoChanged || accidentalChanged) {
       this.renderStrings();
     }
   }
@@ -301,17 +398,25 @@ export class TunerView {
 
     if (status === 'listening') {
       this.micBtnEl.classList.add('active');
-      this.micBtnEl.innerHTML = `${ICONS.micOff}<span>중지</span>`;
-      this.statusBadgeEl.textContent = '듣는 중…';
+      this.micBtnEl.innerHTML = `${ICONS.micOff}<span>Stop</span>`;
+      this.statusBadgeEl.textContent = 'Listening';
     } else if (status === 'starting') {
       this.micBtnEl.classList.add('active');
-      this.micBtnEl.innerHTML = `${ICONS.mic}<span>연결 중…</span>`;
-      this.statusBadgeEl.textContent = '마이크 준비 중';
+      this.micBtnEl.innerHTML = `${ICONS.mic}<span>…</span>`;
+      this.statusBadgeEl.textContent = 'Starting…';
     } else {
       this.micBtnEl.classList.remove('active');
-      this.micBtnEl.innerHTML = `${ICONS.mic}<span>튜닝 시작</span>`;
+      this.micBtnEl.innerHTML = `${ICONS.mic}<span>Tune</span>`;
+      this.updateSignalLevel(0);
       this.resetReadout();
     }
+  }
+
+  updateSignalLevel(rms: number): void {
+    // Sqrt scaling makes quiet acoustic guitar plucks visibly responsive
+    const normalized = Math.min(1, Math.sqrt(Math.max(0, rms) / 0.14));
+    this.signalFillEl.style.transform = `scaleX(${normalized.toFixed(3)})`;
+    this.signalFillEl.style.opacity = normalized > 0.05 ? '1' : '0.25';
   }
 
   updatePitch(result: PitchResult | null, isHeld: boolean): void {
@@ -320,14 +425,14 @@ export class TunerView {
       return;
     }
 
-    const preset = getPresetById(this.presetId);
+    const strings = this.getEffectiveStrings();
     let noteName: string;
     let octave: number;
     let cents: number;
 
-    if (preset.strings.length > 0) {
-      if (this.lockedStringIndex !== null && preset.strings[this.lockedStringIndex]) {
-        const target = preset.strings[this.lockedStringIndex];
+    if (strings.length > 0) {
+      if (this.lockedStringIndex !== null && strings[this.lockedStringIndex]) {
+        const target = strings[this.lockedStringIndex];
         const targetFreq = midiToFrequency(target.midi, this.a4Hz);
         const note = midiToNoteName(target.midi, this.accidental);
         noteName = note.name;
@@ -335,7 +440,7 @@ export class TunerView {
         cents = centsBetween(result.frequency, targetFreq);
         this.activeStringIndex = this.lockedStringIndex;
       } else {
-        const closest = findClosestString(result.frequency, preset.strings, this.a4Hz);
+        const closest = findClosestString(result.frequency, strings, this.a4Hz);
         const note = midiToNoteName(closest.target.midi, this.accidental);
         noteName = note.name;
         octave = note.octave;
@@ -363,24 +468,45 @@ export class TunerView {
     this.noteOctaveEl.textContent = String(octave);
     this.hzValueEl.textContent = `${result.frequency.toFixed(1)} Hz`;
 
+    const isFlat = cents < -3 && !isHeld;
+    const isSharp = cents > 3 && !isHeld;
+    this.cueFlatEl.classList.toggle('active', isFlat);
+    this.cueSharpEl.classList.toggle('active', isSharp);
+
     const roundedCents = Math.round(cents);
     if (state === 'in-tune') {
-      this.statusBadgeEl.textContent = '정음';
+      this.statusBadgeEl.textContent = 'In Tune';
     } else if (roundedCents < 0) {
-      this.statusBadgeEl.textContent = `${roundedCents}¢ · 낮음 ♭`;
+      this.statusBadgeEl.textContent = `${roundedCents}¢ ↑`;
     } else {
-      this.statusBadgeEl.textContent = `+${roundedCents}¢ · 높음 ♯`;
+      this.statusBadgeEl.textContent = `+${roundedCents}¢ ↓`;
     }
 
-    if (preset.strings.length > 0) {
-      this.updateStringHighlights(state === 'in-tune' && !isHeld);
+    // Track sustained in-tune state for string checkmark
+    const now = performance.now();
+    const nowInTune = state === 'in-tune' && !isHeld;
+    if (strings.length > 0 && nowInTune && this.activeStringIndex !== null) {
+      if (this.inTuneStringIdx !== this.activeStringIndex) {
+        this.inTuneStringIdx = this.activeStringIndex;
+        this.inTuneSince = now;
+      } else if (
+        !this.tunedStrings.has(this.activeStringIndex) &&
+        now - this.inTuneSince >= TUNED_HOLD_MS
+      ) {
+        this.tunedStrings.add(this.activeStringIndex);
+      }
+    } else {
+      this.inTuneStringIdx = null;
+      this.inTuneSince = 0;
+    }
+
+    if (strings.length > 0) {
+      this.updateStringHighlights(nowInTune);
       this.updatePreviewButton();
     }
 
     // Subtle haptic feedback when newly hitting in-tune
-    const nowInTune = state === 'in-tune' && !isHeld;
     if (nowInTune && !this.wasInTune && this.haptic) {
-      const now = performance.now();
       if (now - this.lastHapticAt > 600) {
         navigator.vibrate?.(15);
         this.lastHapticAt = now;
@@ -396,8 +522,12 @@ export class TunerView {
     this.noteNameEl.textContent = '—';
     this.noteOctaveEl.textContent = '';
     this.hzValueEl.textContent = '— Hz';
-    this.statusBadgeEl.textContent = this.status === 'listening' ? '듣는 중…' : '대기 중';
+    this.cueFlatEl.classList.remove('active');
+    this.cueSharpEl.classList.remove('active');
+    this.statusBadgeEl.textContent = this.status === 'listening' ? 'Listening' : 'Ready';
     this.wasInTune = false;
+    this.inTuneStringIdx = null;
+    this.inTuneSince = 0;
     if (this.lockedStringIndex === null) {
       this.activeStringIndex = null;
     }

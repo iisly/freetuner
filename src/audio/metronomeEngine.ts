@@ -89,6 +89,7 @@ export interface MetronomeConfig {
   beatStates: BeatState[];
   subdivision: Subdivision;
   sound: MetronomeSound;
+  volume: number;
 }
 
 interface ScheduledTick {
@@ -134,6 +135,9 @@ export class MetronomeEngine {
     }
     if (partial.sound !== undefined) {
       this.config.sound = partial.sound;
+    }
+    if (partial.volume !== undefined) {
+      this.config.volume = Math.max(0, Math.min(1, partial.volume));
     }
     if (partial.beatStates !== undefined) {
       this.config.beatStates = [...partial.beatStates];
@@ -229,6 +233,9 @@ export class MetronomeEngine {
     state: BeatState,
     isSubdivision: boolean,
   ): void {
+    const vol = Math.max(0, Math.min(1, this.config.volume));
+    if (vol <= 0.001) return;
+
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const sound = this.config.sound;
@@ -236,7 +243,7 @@ export class MetronomeEngine {
     if (sound === 'click') {
       osc.type = 'triangle';
       const freq = isSubdivision ? 900 : state === 'accent' ? 1680 : 1200;
-      const peak = isSubdivision ? 0.22 : state === 'accent' ? 0.72 : 0.46;
+      const peak = (isSubdivision ? 0.22 : state === 'accent' ? 0.72 : 0.46) * vol;
       const dur = isSubdivision ? 0.024 : 0.032;
       osc.frequency.setValueAtTime(freq, time);
       osc.frequency.exponentialRampToValueAtTime(freq * 0.55, time + dur);
@@ -253,7 +260,7 @@ export class MetronomeEngine {
     if (sound === 'wood') {
       osc.type = 'sine';
       const freq = isSubdivision ? 620 : state === 'accent' ? 980 : 760;
-      const peak = isSubdivision ? 0.25 : state === 'accent' ? 0.78 : 0.52;
+      const peak = (isSubdivision ? 0.25 : state === 'accent' ? 0.78 : 0.52) * vol;
       const dur = isSubdivision ? 0.032 : 0.048;
       osc.frequency.setValueAtTime(freq * 1.15, time);
       osc.frequency.exponentialRampToValueAtTime(freq * 0.85, time + dur);
@@ -270,7 +277,7 @@ export class MetronomeEngine {
     // soft
     osc.type = 'sine';
     const freq = isSubdivision ? 460 : state === 'accent' ? 700 : 540;
-    const peak = isSubdivision ? 0.16 : state === 'accent' ? 0.45 : 0.3;
+    const peak = (isSubdivision ? 0.16 : state === 'accent' ? 0.45 : 0.3) * vol;
     const dur = isSubdivision ? 0.036 : 0.055;
     osc.frequency.setValueAtTime(freq, time);
     gain.gain.setValueAtTime(0.0001, time);

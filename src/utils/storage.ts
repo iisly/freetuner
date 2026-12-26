@@ -2,10 +2,11 @@ import type { Accidental } from '../audio/music';
 import type { BeatState, MetronomeSound, Subdivision } from '../audio/metronomeEngine';
 import { BPM_MAX, BPM_MIN, TIME_SIGNATURES } from '../audio/metronomeEngine';
 import type { Sensitivity } from '../audio/tunerEngine';
-import type { ToneWaveform } from '../audio/toneEngine';
+import type { ToneMode, ToneWaveform } from '../audio/toneEngine';
 
 export interface AppSettings {
   a4Hz: number;
+  capo: number;
   accidental: Accidental;
   presetId: string;
   sensitivity: Sensitivity;
@@ -17,11 +18,13 @@ export interface AppSettings {
     beatStates: BeatState[];
     subdivision: Subdivision;
     sound: MetronomeSound;
+    volume: number;
   };
   tone: {
     midi: number;
     waveform: ToneWaveform;
     volume: number;
+    mode: ToneMode;
   };
 }
 
@@ -29,6 +32,7 @@ const STORAGE_KEY = 'freetuner:v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   a4Hz: 440,
+  capo: 0,
   accidental: 'sharp',
   presetId: 'standard',
   sensitivity: 'medium',
@@ -40,11 +44,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
     beatStates: ['accent', 'normal', 'normal', 'normal'],
     subdivision: 1,
     sound: 'click',
+    volume: 0.85,
   },
   tone: {
     midi: 69,
-    waveform: 'triangle',
+    waveform: 'warm',
     volume: 0.65,
+    mode: 'drone',
   },
 };
 
@@ -55,6 +61,11 @@ function isBeatState(v: unknown): v is BeatState {
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
+}
+
+function parseToneWaveform(raw: unknown): ToneWaveform {
+  if (raw === 'pure' || raw === 'sine') return 'pure';
+  return 'warm';
 }
 
 export function loadSettings(): AppSettings {
@@ -84,11 +95,11 @@ export function loadSettings(): AppSettings {
     const sensitivity: Sensitivity =
       sens === 'low' || sens === 'medium' || sens === 'high' ? sens : 'medium';
 
-    const wf = parsed.tone?.waveform;
-    const waveform: ToneWaveform = wf === 'sine' || wf === 'triangle' ? wf : 'triangle';
+    const mode: ToneMode = parsed.tone?.mode === 'pluck' ? 'pluck' : 'drone';
 
     return {
       a4Hz: Math.round(clampNumber(parsed.a4Hz, 430, 450, 440)),
+      capo: Math.round(clampNumber(parsed.capo, 0, 7, 0)),
       accidental: parsed.accidental === 'flat' ? 'flat' : 'sharp',
       presetId: typeof parsed.presetId === 'string' ? parsed.presetId : 'standard',
       sensitivity,
@@ -100,11 +111,13 @@ export function loadSettings(): AppSettings {
         beatStates,
         subdivision,
         sound,
+        volume: clampNumber(parsed.metronome?.volume, 0, 1, 0.85),
       },
       tone: {
         midi: Math.round(clampNumber(parsed.tone?.midi, 36, 95, 69)),
-        waveform,
+        waveform: parseToneWaveform(parsed.tone?.waveform),
         volume: clampNumber(parsed.tone?.volume, 0, 1, 0.65),
+        mode,
       },
     };
   } catch {
