@@ -21,6 +21,7 @@ export interface TunerViewCallbacks {
 }
 
 const IN_TUNE_CENTS = 5;
+const NEAR_TUNE_CENTS = 15;
 const TUNED_HOLD_MS = 300;
 
 function ordinalString(n: number): string {
@@ -456,7 +457,8 @@ export class TunerView {
     this.needleGroupEl.style.transform = `rotate(${angle.toFixed(2)}deg)`;
 
     const absCents = Math.abs(cents);
-    const state = absCents <= IN_TUNE_CENTS ? 'in-tune' : absCents <= 14 ? 'near' : 'off';
+    const state =
+      absCents <= IN_TUNE_CENTS ? 'in-tune' : absCents <= NEAR_TUNE_CENTS ? 'near' : 'off';
 
     this.stageEl.dataset.state = state;
     this.noteNameEl.textContent = noteName;
