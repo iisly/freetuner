@@ -105,7 +105,7 @@ function updateHeaderChips(): void {
 
 // Engines
 const tunerEngine = new TunerEngine({
-  onPitch: (result, isHeld) => tunerView.updatePitch(result, isHeld),
+  onPitch: (result) => tunerView.updatePitch(result),
   onSignalLevel: (rms) => tunerView.updateSignalLevel(rms),
   onStateChange: (status, err) => {
     tunerView.setStatus(status, err);

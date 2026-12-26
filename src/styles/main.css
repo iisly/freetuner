@@ -445,10 +445,6 @@ input:focus-visible {
   fill: var(--text);
 }
 
-.tuner-stage[data-held='true'] .note-display {
-  opacity: 0.58;
-}
-
 .note-readout {
   display: flex;
   flex-direction: column;

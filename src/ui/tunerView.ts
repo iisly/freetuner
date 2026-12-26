@@ -20,7 +20,8 @@ export interface TunerViewCallbacks {
   onPreviewTone: (frequency: number) => void;
 }
 
-const TUNED_HOLD_MS = 550;
+const IN_TUNE_CENTS = 5;
+const TUNED_HOLD_MS = 300;
 
 function ordinalString(n: number): string {
   if (n === 1) return '1st';
@@ -86,12 +87,12 @@ export class TunerView {
     this.el.innerHTML = `
       <div class="preset-bar" role="tablist" aria-label="Tuning presets"></div>
 
-      <div class="tuner-stage" data-state="idle" data-held="false">
+      <div class="tuner-stage" data-state="idle">
         <div class="tuner-glow"></div>
         <div class="gauge-wrap">
           <svg class="gauge-svg" viewBox="0 0 340 160" aria-hidden="true">
             <path class="gauge-arc-bg" d="M 38 142 A 132 132 0 0 1 302 142" />
-            <path class="gauge-arc-sweet" d="M 157.5 18.6 A 132 132 0 0 1 182.5 18.6" />
+            <path class="gauge-arc-sweet" d="M 155.7 18.8 A 132 132 0 0 1 184.3 18.8" />
             <g class="gauge-ticks"></g>
             <g class="gauge-needle-group">
               <line class="gauge-needle" x1="170" y1="146" x2="170" y2="30" />
@@ -414,7 +415,7 @@ export class TunerView {
     this.signalFillEl.style.opacity = normalized > 0.05 ? '1' : '0.25';
   }
 
-  updatePitch(result: PitchResult | null, isHeld: boolean): void {
+  updatePitch(result: PitchResult | null): void {
     if (!result) {
       this.resetReadout();
       return;
@@ -455,16 +456,15 @@ export class TunerView {
     this.needleGroupEl.style.transform = `rotate(${angle.toFixed(2)}deg)`;
 
     const absCents = Math.abs(cents);
-    const state = absCents <= 3 ? 'in-tune' : absCents <= 12 ? 'near' : 'off';
+    const state = absCents <= IN_TUNE_CENTS ? 'in-tune' : absCents <= 14 ? 'near' : 'off';
 
     this.stageEl.dataset.state = state;
-    this.stageEl.dataset.held = String(isHeld);
     this.noteNameEl.textContent = noteName;
     this.noteOctaveEl.textContent = String(octave);
     this.hzValueEl.textContent = `${result.frequency.toFixed(1)} Hz`;
 
-    const isFlat = cents < -3 && !isHeld;
-    const isSharp = cents > 3 && !isHeld;
+    const isFlat = cents < -IN_TUNE_CENTS;
+    const isSharp = cents > IN_TUNE_CENTS;
     this.cueFlatEl.classList.toggle('active', isFlat);
     this.cueSharpEl.classList.toggle('active', isSharp);
 
@@ -479,7 +479,7 @@ export class TunerView {
 
     // Track sustained in-tune state for string checkmark
     const now = performance.now();
-    const nowInTune = state === 'in-tune' && !isHeld;
+    const nowInTune = state === 'in-tune';
     if (strings.length > 0 && nowInTune && this.activeStringIndex !== null) {
       if (this.inTuneStringIdx !== this.activeStringIndex) {
         this.inTuneStringIdx = this.activeStringIndex;
@@ -512,7 +512,6 @@ export class TunerView {
 
   private resetReadout(): void {
     this.stageEl.dataset.state = 'idle';
-    this.stageEl.dataset.held = 'false';
     this.needleGroupEl.style.transform = 'rotate(0deg)';
     this.noteNameEl.textContent = '—';
     this.noteOctaveEl.textContent = '';

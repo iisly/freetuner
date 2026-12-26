@@ -251,6 +251,7 @@ export class MetronomeEngine {
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
+    gain.gain.value = 0;
     const sound = this.config.sound;
     const output = getMasterOutput(ctx);
 

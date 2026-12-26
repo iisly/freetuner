@@ -23,7 +23,7 @@ export function detectPitchYIN(
 ): PitchResult | null {
   const minFreq = options.minFreq ?? 50;
   const maxFreq = options.maxFreq ?? 1400;
-  const threshold = options.threshold ?? 0.16;
+  const threshold = options.threshold ?? 0.2;
   const rmsThreshold = options.rmsThreshold ?? 0.003;
 
   const n = buffer.length;
@@ -119,7 +119,7 @@ export function detectPitchYIN(
         }
       }
 
-      if (localMinVal < bestVal * 0.6 && bestVal - localMinVal > 0.012) {
+      if (localMinVal < 0.06 && localMinVal < bestVal * 0.6 && bestVal - localMinVal > 0.012) {
         bestTau = localMinIdx;
         bestVal = localMinVal;
       }

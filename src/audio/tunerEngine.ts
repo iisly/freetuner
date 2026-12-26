@@ -4,12 +4,11 @@ import { detectPitchYIN, PitchSmoother, type PitchResult } from './pitchDetector
 export type TunerStatus = 'idle' | 'starting' | 'listening' | 'error';
 
 export interface TunerCallbacks {
-  onPitch: (result: PitchResult | null, isHeld: boolean) => void;
+  onPitch: (result: PitchResult | null) => void;
   onStateChange: (status: TunerStatus, errorMessage?: string) => void;
   onSignalLevel?: (rms: number) => void;
 }
 
-const HOLD_DURATION_MS = 600;
 const FFT_SIZE = 4096;
 
 function computeRms(buffer: Float32Array): number {
@@ -38,8 +37,6 @@ export class TunerEngine {
   private status: TunerStatus = 'idle';
   private startToken = 0;
   private readonly smoother = new PitchSmoother(5);
-  private lastValidResult: PitchResult | null = null;
-  private lastValidAt = 0;
 
   constructor(callbacks: TunerCallbacks) {
     this.callbacks = callbacks;
@@ -111,8 +108,6 @@ export class TunerEngine {
       this.analyser = analyser;
       this.buffer = new Float32Array(analyser.fftSize);
       this.smoother.reset();
-      this.lastValidResult = null;
-      this.lastValidAt = 0;
 
       this.setStatus('listening');
       this.tick();
@@ -131,13 +126,11 @@ export class TunerEngine {
     }
     this.cleanupNodes();
     this.smoother.reset();
-    this.lastValidResult = null;
-    this.lastValidAt = 0;
     if (this.status !== 'idle') {
       this.setStatus('idle');
     }
     this.callbacks.onSignalLevel?.(0);
-    this.callbacks.onPitch(null, false);
+    this.callbacks.onPitch(null);
   }
 
   private readonly tick = (): void => {
@@ -148,36 +141,25 @@ export class TunerEngine {
     const raw = detectPitchYIN(this.buffer, sampleRate, {
       minFreq: 50,
       maxFreq: 1400,
-      threshold: 0.16,
+      threshold: 0.2,
       rmsThreshold: 0.003,
     });
 
     const rms = raw ? raw.rms : computeRms(this.buffer);
     this.callbacks.onSignalLevel?.(rms);
 
-    const now = performance.now();
     if (raw) {
       const smoothedFreq = this.smoother.push(raw.frequency);
       if (smoothedFreq !== null) {
-        const reading: PitchResult = {
+        this.callbacks.onPitch({
           frequency: smoothedFreq,
           clarity: raw.clarity,
           rms: raw.rms,
-        };
-        this.lastValidResult = reading;
-        this.lastValidAt = now;
-        this.callbacks.onPitch(reading, false);
-      } else if (this.lastValidResult && now - this.lastValidAt < HOLD_DURATION_MS) {
-        this.callbacks.onPitch(this.lastValidResult, true);
+        });
       }
-    } else if (this.lastValidResult && now - this.lastValidAt < HOLD_DURATION_MS) {
-      this.callbacks.onPitch(this.lastValidResult, true);
     } else {
-      if (this.lastValidResult) {
-        this.smoother.reset();
-        this.lastValidResult = null;
-      }
-      this.callbacks.onPitch(null, false);
+      this.smoother.reset();
+      this.callbacks.onPitch(null);
     }
 
     this.rafId = requestAnimationFrame(this.tick);

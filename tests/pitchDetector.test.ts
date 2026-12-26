@@ -130,6 +130,23 @@ describe('detectPitchYIN', () => {
     }
   });
 
+  it('does not drop quiet D3 down an octave in 60Hz/120Hz room hum', () => {
+    const hz = 146.8324;
+    const sampleRate = 48000;
+    const buf = new Float32Array(4096);
+    for (let i = 0; i < buf.length; i++) {
+      const t = (2 * Math.PI * hz * i) / sampleRate;
+      const hum =
+        0.002 * Math.sin((2 * Math.PI * 60 * i) / sampleRate) +
+        0.0015 * Math.sin((2 * Math.PI * 120 * i) / sampleRate);
+      buf[i] = 0.01 * (0.5 * Math.sin(t) + 0.35 * Math.sin(2 * t) + 0.15 * Math.sin(3 * t)) + hum;
+    }
+    const res = detectPitchYIN(buf, sampleRate);
+    expect(res).not.toBeNull();
+    const errCents = Math.abs(centsBetween(res!.frequency, hz));
+    expect(errCents, `quiet D3+hum err=${errCents.toFixed(2)}¢`).toBeLessThan(5);
+  });
+
   it('returns null for silence', () => {
     const buf = new Float32Array(4096);
     expect(detectPitchYIN(buf, 48000)).toBeNull();
