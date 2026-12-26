@@ -1,5 +1,10 @@
 import './styles/main.css';
 import { registerSW } from 'virtual:pwa-register';
+import {
+  ensureAudioContext,
+  scheduleSuspendIfIdle,
+  suspendAudioContextNow,
+} from './audio/audioContext';
 import { midiToFrequency } from './audio/music';
 import { MetronomeEngine } from './audio/metronomeEngine';
 import { ToneEngine } from './audio/toneEngine';
@@ -65,10 +70,17 @@ const capoChipEl = root.querySelector<HTMLButtonElement>('.capo-chip')!;
 const settingsBtnEl = root.querySelector<HTMLButtonElement>('.settings-btn')!;
 const navTabs = root.querySelectorAll<HTMLButtonElement>('.nav-tab');
 
-function syncWakeLock(): void {
+function isAnyAudioActive(): boolean {
+  return tunerEngine.isRunning() || metronomeEngine.isRunning() || toneEngine.isActive();
+}
+
+function syncAudioResources(): void {
   const anyActive =
     tunerEngine.isRunning() || metronomeEngine.isRunning() || toneEngine.isPlaying();
   void wakeLock.setDesired(settings.wakeLock && anyActive);
+  if (!isAnyAudioActive()) {
+    scheduleSuspendIfIdle(isAnyAudioActive, 2000);
+  }
 }
 
 function updateNavDots(): void {
@@ -98,7 +110,7 @@ const tunerEngine = new TunerEngine({
   onStateChange: (status, err) => {
     tunerView.setStatus(status, err);
     updateNavDots();
-    syncWakeLock();
+    syncAudioResources();
   },
 });
 
@@ -115,16 +127,23 @@ const metronomeEngine = new MetronomeEngine(
     onRunningChange: (running) => {
       metronomeView.setRunning(running);
       updateNavDots();
-      syncWakeLock();
+      syncAudioResources();
     },
   },
 );
 
-const toneEngine = new ToneEngine((playing) => {
-  toneView.setPlaying(playing);
-  updateNavDots();
-  syncWakeLock();
-});
+const toneEngine = new ToneEngine(
+  (playing) => {
+    toneView.setPlaying(playing);
+    updateNavDots();
+    syncAudioResources();
+  },
+  () => {
+    if (!isAnyAudioActive()) {
+      scheduleSuspendIfIdle(isAnyAudioActive, 2000);
+    }
+  },
+);
 
 // Views
 const tunerView = new TunerView(
@@ -263,7 +282,7 @@ const settingsSheet = new SettingsSheet(
         accidental: settings.accidental,
         presetId: settings.presetId,
       });
-      syncWakeLock();
+      syncAudioResources();
     },
   },
 );
@@ -300,6 +319,34 @@ navTabs.forEach((tab) => {
 
 capoChipEl.addEventListener('click', () => settingsSheet.open());
 settingsBtnEl.addEventListener('click', () => settingsSheet.open());
+
+// Hardware lifecycle: release mic in background, keep metronome running, clean up on close
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    if (tunerEngine.isRunning()) {
+      tunerEngine.stop();
+    }
+    toneEngine.stopPreview();
+    if (!metronomeEngine.isRunning() && !toneEngine.isPlaying()) {
+      suspendAudioContextNow();
+    }
+  } else if (document.visibilityState === 'visible') {
+    if (metronomeEngine.isRunning() || toneEngine.isPlaying()) {
+      void ensureAudioContext().catch(() => {
+        // ignore resume errors until next user gesture
+      });
+    }
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  tunerEngine.stop();
+  metronomeEngine.stop();
+  toneEngine.stop();
+  toneEngine.stopPreview();
+  void wakeLock.setDesired(false);
+  suspendAudioContextNow();
+});
 
 // Keyboard shortcuts for desktop convenience
 document.addEventListener('keydown', (e) => {

@@ -1,7 +1,13 @@
-import { ensureAudioContext } from './audioContext';
+import { ensureAudioContext, getMasterOutput } from './audioContext';
 
 export type ToneWaveform = 'warm' | 'pure';
 export type ToneMode = 'drone' | 'pluck';
+
+interface ActiveVoice {
+  osc: OscillatorNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+}
 
 const PLUCK_INTERVAL_MS = 1750;
 const PLUCK_DURATION_SEC = 1.55;
@@ -14,25 +20,57 @@ function toCutoffHz(waveform: ToneWaveform): number {
   return waveform === 'warm' ? 1500 : 2400;
 }
 
+function disconnectVoice(voice: ActiveVoice): void {
+  try {
+    voice.osc.disconnect();
+    voice.filter.disconnect();
+    voice.gain.disconnect();
+  } catch {
+    // ignore
+  }
+}
+
+function fadeAndStopVoice(voice: ActiveVoice, fadeSec = 0.015): void {
+  const now = voice.gain.context.currentTime;
+  try {
+    voice.gain.gain.cancelScheduledValues(now);
+    voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+    voice.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+    voice.osc.stop(now + fadeSec + 0.005);
+  } catch {
+    disconnectVoice(voice);
+  }
+}
+
 export class ToneEngine {
-  private osc: OscillatorNode | null = null;
-  private filter: BiquadFilterNode | null = null;
-  private gain: GainNode | null = null;
+  private drone: ActiveVoice | null = null;
   private playing = false;
+  private startToken = 0;
   private currentFreq = 440;
   private waveform: ToneWaveform = 'warm';
   private volume = 0.65;
   private mode: ToneMode = 'drone';
   private pluckInterval: number | null = null;
+  private readonly activePlucks = new Set<ActiveVoice>();
+  private activePreview: ActiveVoice | null = null;
+  private previewToken = 0;
   private readonly onPlayingChange?: (playing: boolean) => void;
-  private previewTimer: number | null = null;
+  private readonly onActivityChange?: () => void;
 
-  constructor(onPlayingChange?: (playing: boolean) => void) {
+  constructor(
+    onPlayingChange?: (playing: boolean) => void,
+    onActivityChange?: () => void,
+  ) {
     this.onPlayingChange = onPlayingChange;
+    this.onActivityChange = onActivityChange;
   }
 
   isPlaying(): boolean {
     return this.playing;
+  }
+
+  isActive(): boolean {
+    return this.playing || this.activePlucks.size > 0 || this.activePreview !== null;
   }
 
   private getTargetGain(): number {
@@ -50,7 +88,9 @@ export class ToneEngine {
     this.volume = Math.max(0, Math.min(1, volume));
     this.mode = mode;
 
+    const token = ++this.startToken;
     const ctx = await ensureAudioContext();
+    if (token !== this.startToken) return;
 
     if (mode === 'pluck') {
       this.stopDroneNodes();
@@ -67,12 +107,17 @@ export class ToneEngine {
 
     // drone mode
     this.clearPluckLoop();
-    if (this.playing && this.osc && this.gain && this.filter) {
+    this.stopAllPlucks();
+    if (this.playing && this.drone) {
       const now = ctx.currentTime;
-      this.osc.type = toOscType(waveform);
-      this.filter.frequency.setTargetAtTime(toCutoffHz(waveform), now, 0.02);
-      this.osc.frequency.setTargetAtTime(frequency, now, 0.015);
-      this.gain.gain.setTargetAtTime(Math.max(0.0001, this.getTargetGain()), now, 0.02);
+      this.drone.osc.type = toOscType(waveform);
+      this.drone.filter.frequency.setTargetAtTime(toCutoffHz(waveform), now, 0.02);
+      this.drone.osc.frequency.setTargetAtTime(frequency, now, 0.015);
+      this.drone.gain.gain.setTargetAtTime(
+        Math.max(0.0001, this.getTargetGain()),
+        now,
+        0.02,
+      );
       return;
     }
 
@@ -90,14 +135,18 @@ export class ToneEngine {
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(Math.max(0.0001, this.getTargetGain()), now + 0.025);
 
+    const voice: ActiveVoice = { osc, filter, gain };
+    osc.onended = () => {
+      disconnectVoice(voice);
+      this.onActivityChange?.();
+    };
+
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getMasterOutput(ctx));
     osc.start(now);
 
-    this.osc = osc;
-    this.filter = filter;
-    this.gain = gain;
+    this.drone = voice;
     this.playing = true;
     this.onPlayingChange?.(true);
   }
@@ -105,8 +154,12 @@ export class ToneEngine {
   setFrequency(frequency: number): void {
     this.currentFreq = frequency;
     if (!this.playing) return;
-    if (this.mode === 'drone' && this.osc) {
-      this.osc.frequency.setTargetAtTime(frequency, this.osc.context.currentTime, 0.015);
+    if (this.mode === 'drone' && this.drone) {
+      this.drone.osc.frequency.setTargetAtTime(
+        frequency,
+        this.drone.osc.context.currentTime,
+        0.015,
+      );
     } else if (this.mode === 'pluck') {
       // Restart pluck loop immediately on the new string note so the user hears it right away
       void this.start(frequency, this.waveform, this.volume, 'pluck');
@@ -115,11 +168,11 @@ export class ToneEngine {
 
   setWaveform(waveform: ToneWaveform): void {
     this.waveform = waveform;
-    if (this.playing && this.mode === 'drone' && this.osc && this.filter) {
-      this.osc.type = toOscType(waveform);
-      this.filter.frequency.setTargetAtTime(
+    if (this.playing && this.mode === 'drone' && this.drone) {
+      this.drone.osc.type = toOscType(waveform);
+      this.drone.filter.frequency.setTargetAtTime(
         toCutoffHz(waveform),
-        this.osc.context.currentTime,
+        this.drone.osc.context.currentTime,
         0.02,
       );
     }
@@ -127,10 +180,10 @@ export class ToneEngine {
 
   setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
-    if (this.playing && this.mode === 'drone' && this.gain) {
-      this.gain.gain.setTargetAtTime(
+    if (this.playing && this.mode === 'drone' && this.drone) {
+      this.drone.gain.gain.setTargetAtTime(
         Math.max(0.0001, this.getTargetGain()),
-        this.gain.context.currentTime,
+        this.drone.gain.context.currentTime,
         0.02,
       );
     }
@@ -145,11 +198,23 @@ export class ToneEngine {
   }
 
   stop(): void {
-    if (!this.playing) return;
-    this.playing = false;
+    this.startToken++;
     this.clearPluckLoop();
+    this.stopAllPlucks();
     this.stopDroneNodes();
-    this.onPlayingChange?.(false);
+    if (this.playing) {
+      this.playing = false;
+      this.onPlayingChange?.(false);
+    }
+  }
+
+  stopPreview(): void {
+    this.previewToken++;
+    if (this.activePreview) {
+      const prev = this.activePreview;
+      this.activePreview = null;
+      fadeAndStopVoice(prev, 0.015);
+    }
   }
 
   private clearPluckLoop(): void {
@@ -159,33 +224,18 @@ export class ToneEngine {
     }
   }
 
-  private stopDroneNodes(): void {
-    const osc = this.osc;
-    const filter = this.filter;
-    const gain = this.gain;
-    this.osc = null;
-    this.filter = null;
-    this.gain = null;
+  private stopAllPlucks(): void {
+    for (const voice of this.activePlucks) {
+      fadeAndStopVoice(voice, 0.015);
+    }
+    this.activePlucks.clear();
+  }
 
-    if (osc && gain) {
-      const now = gain.context.currentTime;
-      gain.gain.cancelScheduledValues(now);
-      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
-      gain.gain.linearRampToValueAtTime(0.0001, now + 0.03);
-      try {
-        osc.stop(now + 0.04);
-      } catch {
-        // already stopped
-      }
-      window.setTimeout(() => {
-        try {
-          osc.disconnect();
-          filter?.disconnect();
-          gain.disconnect();
-        } catch {
-          // ignore
-        }
-      }, 80);
+  private stopDroneNodes(): void {
+    const voice = this.drone;
+    this.drone = null;
+    if (voice) {
+      fadeAndStopVoice(voice, 0.03);
     }
   }
 
@@ -214,29 +264,27 @@ export class ToneEngine {
     gain.gain.linearRampToValueAtTime(peak, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + PLUCK_DURATION_SEC);
 
+    const voice: ActiveVoice = { osc, filter, gain };
+    this.activePlucks.add(voice);
+    osc.onended = () => {
+      this.activePlucks.delete(voice);
+      disconnectVoice(voice);
+      this.onActivityChange?.();
+    };
+
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getMasterOutput(ctx));
     osc.start(now);
     osc.stop(now + PLUCK_DURATION_SEC + 0.04);
-
-    window.setTimeout(() => {
-      try {
-        osc.disconnect();
-        filter.disconnect();
-        gain.disconnect();
-      } catch {
-        // ignore
-      }
-    }, Math.ceil((PLUCK_DURATION_SEC + 0.15) * 1000));
   }
 
   async playPreview(frequency: number, durationMs = 1350): Promise<void> {
-    if (this.previewTimer !== null) {
-      clearTimeout(this.previewTimer);
-      this.previewTimer = null;
-    }
+    this.stopPreview();
+    const token = this.previewToken;
     const ctx = await ensureAudioContext();
+    if (token !== this.previewToken) return;
+
     const now = ctx.currentTime;
     const durSec = durationMs / 1000;
 
@@ -259,22 +307,21 @@ export class ToneEngine {
     gain.gain.linearRampToValueAtTime(peak, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
 
+    const voice: ActiveVoice = { osc, filter, gain };
+    this.activePreview = voice;
+    osc.onended = () => {
+      if (this.activePreview === voice) {
+        this.activePreview = null;
+      }
+      disconnectVoice(voice);
+      this.onActivityChange?.();
+    };
+
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getMasterOutput(ctx));
     osc.start(now);
     osc.stop(now + durSec + 0.03);
-
-    this.previewTimer = window.setTimeout(() => {
-      try {
-        osc.disconnect();
-        filter.disconnect();
-        gain.disconnect();
-      } catch {
-        // ignore
-      }
-      this.previewTimer = null;
-    }, durationMs + 100);
   }
 
   getState(): { frequency: number; waveform: ToneWaveform; volume: number; mode: ToneMode } {

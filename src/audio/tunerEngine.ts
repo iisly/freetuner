@@ -84,12 +84,12 @@ export class TunerEngine {
       const source = ctx.createMediaStreamSource(stream);
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 50;
+      highpass.frequency.value = 40;
       highpass.Q.value = 0.707;
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 2000;
+      filter.frequency.value = 1200;
       filter.Q.value = 0.707;
 
       const analyser = ctx.createAnalyser();
@@ -99,6 +99,10 @@ export class TunerEngine {
       source.connect(highpass);
       highpass.connect(filter);
       filter.connect(analyser);
+
+      stream.getAudioTracks().forEach((track) => {
+        track.addEventListener('ended', this.handleTrackEnded);
+      });
 
       this.stream = stream;
       this.source = source;
@@ -144,7 +148,7 @@ export class TunerEngine {
     const raw = detectPitchYIN(this.buffer, sampleRate, {
       minFreq: 50,
       maxFreq: 1400,
-      threshold: 0.2,
+      threshold: 0.16,
       rmsThreshold: 0.003,
     });
 
@@ -154,14 +158,18 @@ export class TunerEngine {
     const now = performance.now();
     if (raw) {
       const smoothedFreq = this.smoother.push(raw.frequency);
-      const reading: PitchResult = {
-        frequency: smoothedFreq,
-        clarity: raw.clarity,
-        rms: raw.rms,
-      };
-      this.lastValidResult = reading;
-      this.lastValidAt = now;
-      this.callbacks.onPitch(reading, false);
+      if (smoothedFreq !== null) {
+        const reading: PitchResult = {
+          frequency: smoothedFreq,
+          clarity: raw.clarity,
+          rms: raw.rms,
+        };
+        this.lastValidResult = reading;
+        this.lastValidAt = now;
+        this.callbacks.onPitch(reading, false);
+      } else if (this.lastValidResult && now - this.lastValidAt < HOLD_DURATION_MS) {
+        this.callbacks.onPitch(this.lastValidResult, true);
+      }
     } else if (this.lastValidResult && now - this.lastValidAt < HOLD_DURATION_MS) {
       this.callbacks.onPitch(this.lastValidResult, true);
     } else {
@@ -173,6 +181,10 @@ export class TunerEngine {
     }
 
     this.rafId = requestAnimationFrame(this.tick);
+  };
+
+  private readonly handleTrackEnded = (): void => {
+    this.stop();
   };
 
   private cleanupNodes(): void {
@@ -197,7 +209,10 @@ export class TunerEngine {
       // ignore
     }
     if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop());
+      this.stream.getTracks().forEach((track) => {
+        track.removeEventListener('ended', this.handleTrackEnded);
+        track.stop();
+      });
     }
     this.source = null;
     this.highpass = null;

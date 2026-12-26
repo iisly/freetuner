@@ -1,4 +1,4 @@
-import { ensureAudioContext, getAudioContext } from './audioContext';
+import { ensureAudioContext, getAudioContext, getMasterOutput } from './audioContext';
 
 export type BeatState = 'accent' | 'normal' | 'mute';
 export type MetronomeSound = 'click' | 'wood' | 'soft';
@@ -111,6 +111,7 @@ export class MetronomeEngine {
   private readonly callbacks: MetronomeCallbacks;
   private config: MetronomeConfig;
   private running = false;
+  private startToken = 0;
   private timerId: number | null = null;
   private rafId: number | null = null;
   private nextNoteTime = 0;
@@ -156,7 +157,9 @@ export class MetronomeEngine {
 
   async start(): Promise<void> {
     if (this.running) return;
+    const token = ++this.startToken;
     const ctx = await ensureAudioContext();
+    if (token !== this.startToken) return;
     this.running = true;
     this.currentStep = 0;
     this.visualQueue.length = 0;
@@ -169,6 +172,7 @@ export class MetronomeEngine {
   }
 
   stop(): void {
+    this.startToken++;
     if (!this.running) return;
     this.running = false;
     if (this.timerId !== null) {
@@ -186,6 +190,10 @@ export class MetronomeEngine {
   private readonly scheduler = (): void => {
     if (!this.running) return;
     const ctx = getAudioContext();
+    // Prevent click bursts after OS background throttling or brief freezes
+    if (this.nextNoteTime < ctx.currentTime - 0.15) {
+      this.nextNoteTime = ctx.currentTime + 0.04;
+    }
     while (this.nextNoteTime < ctx.currentTime + SCHEDULE_AHEAD_SEC) {
       this.scheduleStep(ctx, this.nextNoteTime);
       this.advanceStep();
@@ -203,7 +211,12 @@ export class MetronomeEngine {
       this.playClick(ctx, time, state, subIndex > 0);
     }
 
-    this.visualQueue.push({ time, beatIndex, subIndex, state });
+    if (document.visibilityState !== 'hidden') {
+      this.visualQueue.push({ time, beatIndex, subIndex, state });
+      if (this.visualQueue.length > 16) {
+        this.visualQueue.splice(0, this.visualQueue.length - 16);
+      }
+    }
   }
 
   private advanceStep(): void {
@@ -239,6 +252,16 @@ export class MetronomeEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const sound = this.config.sound;
+    const output = getMasterOutput(ctx);
+
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
 
     if (sound === 'click') {
       osc.type = 'triangle';
@@ -251,7 +274,7 @@ export class MetronomeEngine {
       gain.gain.linearRampToValueAtTime(peak, time + 0.002);
       gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(output);
       osc.start(time);
       osc.stop(time + dur + 0.01);
       return;
@@ -268,7 +291,7 @@ export class MetronomeEngine {
       gain.gain.linearRampToValueAtTime(peak, time + 0.002);
       gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(output);
       osc.start(time);
       osc.stop(time + dur + 0.01);
       return;
@@ -284,7 +307,7 @@ export class MetronomeEngine {
     gain.gain.linearRampToValueAtTime(peak, time + 0.005);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output);
     osc.start(time);
     osc.stop(time + dur + 0.01);
   }
