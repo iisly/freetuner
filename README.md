@@ -19,7 +19,8 @@ An ad-free, ultra-lightweight guitar tuner, metronome, and reference tone genera
   - **Drone** (continuous) and **Pluck** (hands-free repeating guitar-style attack) modes
   - **Warm** (filtered triangle, audible on phone speakers) and **Pure** (sine) voices, 12-note chromatic pad (octaves 2–6), and volume slider
 - **Utilities & PWA**
-  - A4 calibration (`430–450 Hz`), `♯ / ♭` notation, mic sensitivity (`Low` / `Med` / `High`), Wake Lock (**Keep Screen On**), haptic feedback, and persistent `localStorage` settings
+  - `♯ / ♭` notation, Capo (`Off – Fret 7`), Wake Lock (**Keep Screen On**), haptic feedback, and persistent `localStorage` settings
+  - Standard `A4 = 440 Hz` tuning with fixed high-sensitivity mic detection and a 50 Hz highpass filter
   - Installable offline PWA with automatic tab-level mic safety (stops mic when leaving Tuner or playing tones)
 
 ## Keyboard Shortcuts

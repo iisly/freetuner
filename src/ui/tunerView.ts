@@ -32,7 +32,6 @@ function ordinalString(n: number): string {
 export class TunerView {
   readonly el: HTMLElement;
   private readonly callbacks: TunerViewCallbacks;
-  private a4Hz: number;
   private capo: number;
   private accidental: Accidental;
   private presetId: string;
@@ -69,7 +68,6 @@ export class TunerView {
 
   constructor(
     initial: {
-      a4Hz: number;
       capo: number;
       accidental: Accidental;
       presetId: string;
@@ -77,7 +75,6 @@ export class TunerView {
     },
     callbacks: TunerViewCallbacks,
   ) {
-    this.a4Hz = initial.a4Hz;
     this.capo = initial.capo;
     this.accidental = initial.accidental;
     this.presetId = initial.presetId;
@@ -354,12 +351,11 @@ export class TunerView {
     const strings = this.getEffectiveStrings();
     if (strings.length === 0) return;
     const idx = this.getPreviewStringIndex(strings);
-    const freq = midiToFrequency(strings[idx].midi, this.a4Hz);
+    const freq = midiToFrequency(strings[idx].midi);
     this.callbacks.onPreviewTone(freq);
   }
 
   setSettings(settings: {
-    a4Hz: number;
     capo: number;
     accidental: Accidental;
     presetId: string;
@@ -368,7 +364,6 @@ export class TunerView {
     const presetChanged = this.presetId !== settings.presetId;
     const capoChanged = this.capo !== settings.capo;
     const accidentalChanged = this.accidental !== settings.accidental;
-    this.a4Hz = settings.a4Hz;
     this.capo = settings.capo;
     this.accidental = settings.accidental;
     this.presetId = settings.presetId;
@@ -433,14 +428,14 @@ export class TunerView {
     if (strings.length > 0) {
       if (this.lockedStringIndex !== null && strings[this.lockedStringIndex]) {
         const target = strings[this.lockedStringIndex];
-        const targetFreq = midiToFrequency(target.midi, this.a4Hz);
+        const targetFreq = midiToFrequency(target.midi);
         const note = midiToNoteName(target.midi, this.accidental);
         noteName = note.name;
         octave = note.octave;
         cents = centsBetween(result.frequency, targetFreq);
         this.activeStringIndex = this.lockedStringIndex;
       } else {
-        const closest = findClosestString(result.frequency, strings, this.a4Hz);
+        const closest = findClosestString(result.frequency, strings);
         const note = midiToNoteName(closest.target.midi, this.accidental);
         noteName = note.name;
         octave = note.octave;
@@ -448,7 +443,7 @@ export class TunerView {
         this.activeStringIndex = closest.stringIndex;
       }
     } else {
-      const info = frequencyToNoteInfo(result.frequency, this.a4Hz, this.accidental);
+      const info = frequencyToNoteInfo(result.frequency, 440, this.accidental);
       noteName = info.name;
       octave = info.octave;
       cents = info.cents;

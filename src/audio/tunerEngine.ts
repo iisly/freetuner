@@ -1,14 +1,7 @@
 import { ensureAudioContext } from './audioContext';
 import { detectPitchYIN, PitchSmoother, type PitchResult } from './pitchDetector';
 
-export type Sensitivity = 'low' | 'medium' | 'high';
 export type TunerStatus = 'idle' | 'starting' | 'listening' | 'error';
-
-export const SENSITIVITY_THRESHOLDS: Record<Sensitivity, number> = {
-  low: 0.02,
-  medium: 0.009,
-  high: 0.004,
-};
 
 export interface TunerCallbacks {
   onPitch: (result: PitchResult | null, isHeld: boolean) => void;
@@ -37,13 +30,13 @@ export class TunerEngine {
   private readonly callbacks: TunerCallbacks;
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
+  private highpass: BiquadFilterNode | null = null;
   private filter: BiquadFilterNode | null = null;
   private analyser: AnalyserNode | null = null;
   private buffer: Float32Array<ArrayBuffer> = new Float32Array(FFT_SIZE);
   private rafId: number | null = null;
   private status: TunerStatus = 'idle';
   private startToken = 0;
-  private sensitivity: Sensitivity = 'medium';
   private readonly smoother = new PitchSmoother(5);
   private lastValidResult: PitchResult | null = null;
   private lastValidAt = 0;
@@ -58,10 +51,6 @@ export class TunerEngine {
 
   isRunning(): boolean {
     return this.status === 'listening' || this.status === 'starting';
-  }
-
-  setSensitivity(sensitivity: Sensitivity): void {
-    this.sensitivity = sensitivity;
   }
 
   async start(): Promise<void> {
@@ -93,6 +82,11 @@ export class TunerEngine {
       }
 
       const source = ctx.createMediaStreamSource(stream);
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 50;
+      highpass.Q.value = 0.707;
+
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 2000;
@@ -102,11 +96,13 @@ export class TunerEngine {
       analyser.fftSize = FFT_SIZE;
       analyser.smoothingTimeConstant = 0;
 
-      source.connect(filter);
+      source.connect(highpass);
+      highpass.connect(filter);
       filter.connect(analyser);
 
       this.stream = stream;
       this.source = source;
+      this.highpass = highpass;
       this.filter = filter;
       this.analyser = analyser;
       this.buffer = new Float32Array(analyser.fftSize);
@@ -148,8 +144,8 @@ export class TunerEngine {
     const raw = detectPitchYIN(this.buffer, sampleRate, {
       minFreq: 50,
       maxFreq: 1400,
-      threshold: 0.15,
-      rmsThreshold: SENSITIVITY_THRESHOLDS[this.sensitivity],
+      threshold: 0.2,
+      rmsThreshold: 0.003,
     });
 
     const rms = raw ? raw.rms : computeRms(this.buffer);
@@ -186,6 +182,11 @@ export class TunerEngine {
       // ignore
     }
     try {
+      this.highpass?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
       this.filter?.disconnect();
     } catch {
       // ignore
@@ -199,6 +200,7 @@ export class TunerEngine {
       this.stream.getTracks().forEach((track) => track.stop());
     }
     this.source = null;
+    this.highpass = null;
     this.filter = null;
     this.analyser = null;
     this.stream = null;

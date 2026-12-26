@@ -34,9 +34,6 @@ root.innerHTML = `
         <button type="button" class="chip-btn capo-chip${settings.capo > 0 ? '' : ' hidden'}" aria-label="Capo setting">
           Capo ${settings.capo}
         </button>
-        <button type="button" class="chip-btn tabular a4-chip" aria-label="A4 pitch">
-          ${settings.a4Hz}Hz
-        </button>
         <button type="button" class="icon-btn settings-btn" aria-label="Open settings">
           ${ICONS.settings}
         </button>
@@ -65,7 +62,6 @@ root.innerHTML = `
 
 const mainEl = root.querySelector<HTMLElement>('.app-main')!;
 const capoChipEl = root.querySelector<HTMLButtonElement>('.capo-chip')!;
-const a4ChipEl = root.querySelector<HTMLButtonElement>('.a4-chip')!;
 const settingsBtnEl = root.querySelector<HTMLButtonElement>('.settings-btn')!;
 const navTabs = root.querySelectorAll<HTMLButtonElement>('.nav-tab');
 
@@ -87,7 +83,6 @@ function updateNavDots(): void {
 }
 
 function updateHeaderChips(): void {
-  a4ChipEl.textContent = `${settings.a4Hz}Hz`;
   if (settings.capo > 0) {
     capoChipEl.textContent = `Capo ${settings.capo}`;
     capoChipEl.classList.remove('hidden');
@@ -106,7 +101,6 @@ const tunerEngine = new TunerEngine({
     syncWakeLock();
   },
 });
-tunerEngine.setSensitivity(settings.sensitivity);
 
 const metronomeEngine = new MetronomeEngine(
   {
@@ -135,7 +129,6 @@ const toneEngine = new ToneEngine((playing) => {
 // Views
 const tunerView = new TunerView(
   {
-    a4Hz: settings.a4Hz,
     capo: settings.capo,
     accidental: settings.accidental,
     presetId: settings.presetId,
@@ -154,7 +147,6 @@ const tunerView = new TunerView(
       settings.presetId = presetId;
       saveSettings(settings);
       toneView.setSettings({
-        a4Hz: settings.a4Hz,
         capo: settings.capo,
         accidental: settings.accidental,
         presetId: settings.presetId,
@@ -190,7 +182,6 @@ const metronomeView = new MetronomeView(settings.metronome, {
 const toneView = new ToneView(
   {
     state: settings.tone,
-    a4Hz: settings.a4Hz,
     capo: settings.capo,
     accidental: settings.accidental,
     presetId: settings.presetId,
@@ -201,7 +192,7 @@ const toneView = new ToneView(
         toneEngine.stop();
       } else {
         tunerEngine.stop();
-        const freq = midiToFrequency(settings.tone.midi, settings.a4Hz);
+        const freq = midiToFrequency(settings.tone.midi);
         void toneEngine.start(
           freq,
           settings.tone.waveform,
@@ -213,7 +204,7 @@ const toneView = new ToneView(
     onSelectMidi: (midi, startIfStopped) => {
       settings.tone.midi = midi;
       saveSettings(settings);
-      const freq = midiToFrequency(midi, settings.a4Hz);
+      const freq = midiToFrequency(midi);
       if (toneEngine.isPlaying()) {
         toneEngine.setFrequency(freq);
       } else if (startIfStopped) {
@@ -246,42 +237,32 @@ const toneView = new ToneView(
 
 const settingsSheet = new SettingsSheet(
   {
-    a4Hz: settings.a4Hz,
     capo: settings.capo,
     accidental: settings.accidental,
-    sensitivity: settings.sensitivity,
     wakeLock: settings.wakeLock,
     haptic: settings.haptic,
   },
   wakeLock.isSupported(),
   {
     onChange: (next) => {
-      settings.a4Hz = next.a4Hz;
       settings.capo = next.capo;
       settings.accidental = next.accidental;
-      settings.sensitivity = next.sensitivity;
       settings.wakeLock = next.wakeLock;
       settings.haptic = next.haptic;
       saveSettings(settings);
 
       updateHeaderChips();
-      tunerEngine.setSensitivity(settings.sensitivity);
       tunerView.setSettings({
-        a4Hz: settings.a4Hz,
         capo: settings.capo,
         accidental: settings.accidental,
         presetId: settings.presetId,
         haptic: settings.haptic,
       });
       toneView.setSettings({
-        a4Hz: settings.a4Hz,
         capo: settings.capo,
         accidental: settings.accidental,
         presetId: settings.presetId,
       });
-      if (toneEngine.isPlaying()) {
-        toneEngine.setFrequency(midiToFrequency(settings.tone.midi, settings.a4Hz));
-      }
       syncWakeLock();
     },
   },
@@ -318,7 +299,6 @@ navTabs.forEach((tab) => {
 });
 
 capoChipEl.addEventListener('click', () => settingsSheet.open());
-a4ChipEl.addEventListener('click', () => settingsSheet.open());
 settingsBtnEl.addEventListener('click', () => settingsSheet.open());
 
 // Keyboard shortcuts for desktop convenience
@@ -345,7 +325,7 @@ document.addEventListener('keydown', (e) => {
       else {
         tunerEngine.stop();
         void toneEngine.start(
-          midiToFrequency(settings.tone.midi, settings.a4Hz),
+          midiToFrequency(settings.tone.midi),
           settings.tone.waveform,
           settings.tone.volume,
           settings.tone.mode,

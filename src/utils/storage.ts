@@ -1,15 +1,12 @@
 import type { Accidental } from '../audio/music';
 import type { BeatState, MetronomeSound, Subdivision } from '../audio/metronomeEngine';
 import { BPM_MAX, BPM_MIN, TIME_SIGNATURES } from '../audio/metronomeEngine';
-import type { Sensitivity } from '../audio/tunerEngine';
 import type { ToneMode, ToneWaveform } from '../audio/toneEngine';
 
 export interface AppSettings {
-  a4Hz: number;
   capo: number;
   accidental: Accidental;
   presetId: string;
-  sensitivity: Sensitivity;
   wakeLock: boolean;
   haptic: boolean;
   metronome: {
@@ -31,11 +28,9 @@ export interface AppSettings {
 const STORAGE_KEY = 'freetuner:v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  a4Hz: 440,
   capo: 0,
   accidental: 'sharp',
   presetId: 'standard',
-  sensitivity: 'medium',
   wakeLock: true,
   haptic: true,
   metronome: {
@@ -91,18 +86,12 @@ export function loadSettings(): AppSettings {
     const sound: MetronomeSound =
       snd === 'click' || snd === 'wood' || snd === 'soft' ? snd : 'click';
 
-    const sens = parsed.sensitivity;
-    const sensitivity: Sensitivity =
-      sens === 'low' || sens === 'medium' || sens === 'high' ? sens : 'medium';
-
     const mode: ToneMode = parsed.tone?.mode === 'pluck' ? 'pluck' : 'drone';
 
     return {
-      a4Hz: Math.round(clampNumber(parsed.a4Hz, 430, 450, 440)),
       capo: Math.round(clampNumber(parsed.capo, 0, 7, 0)),
       accidental: parsed.accidental === 'flat' ? 'flat' : 'sharp',
       presetId: typeof parsed.presetId === 'string' ? parsed.presetId : 'standard',
-      sensitivity,
       wakeLock: typeof parsed.wakeLock === 'boolean' ? parsed.wakeLock : true,
       haptic: typeof parsed.haptic === 'boolean' ? parsed.haptic : true,
       metronome: {

@@ -58,6 +58,21 @@ describe('detectPitchYIN', () => {
     });
   }
 
+  it('detects quiet low E2 with weak fundamental accurately', () => {
+    const hz = 82.4069;
+    const sampleRate = 48000;
+    const buf = new Float32Array(4096);
+    for (let i = 0; i < buf.length; i++) {
+      const t = (2 * Math.PI * hz * i) / sampleRate;
+      // Quiet (~0.005 RMS) with stronger 2nd/3rd harmonics like an unplugged guitar
+      buf[i] = 0.009 * (0.3 * Math.sin(t) + 0.6 * Math.sin(2 * t) + 0.35 * Math.sin(3 * t));
+    }
+    const res = detectPitchYIN(buf, sampleRate);
+    expect(res).not.toBeNull();
+    const errCents = Math.abs(centsBetween(res!.frequency, hz));
+    expect(errCents, `quiet E2 err=${errCents.toFixed(3)}¢`).toBeLessThan(0.5);
+  });
+
   it('returns null for silence', () => {
     const buf = new Float32Array(4096);
     expect(detectPitchYIN(buf, 48000)).toBeNull();

@@ -22,8 +22,8 @@ export function detectPitchYIN(
 ): PitchResult | null {
   const minFreq = options.minFreq ?? 50;
   const maxFreq = options.maxFreq ?? 1400;
-  const threshold = options.threshold ?? 0.15;
-  const rmsThreshold = options.rmsThreshold ?? 0.008;
+  const threshold = options.threshold ?? 0.2;
+  const rmsThreshold = options.rmsThreshold ?? 0.003;
 
   const n = buffer.length;
   if (n < 64 || sampleRate <= 0) return null;

@@ -30,7 +30,6 @@ const OCTAVE_MAX = 6;
 export class ToneView {
   readonly el: HTMLElement;
   private state: ToneState;
-  private a4Hz: number;
   private capo: number;
   private accidental: Accidental;
   private presetId: string;
@@ -52,7 +51,6 @@ export class ToneView {
   constructor(
     initial: {
       state: ToneState;
-      a4Hz: number;
       capo: number;
       accidental: Accidental;
       presetId: string;
@@ -60,7 +58,6 @@ export class ToneView {
     callbacks: ToneViewCallbacks,
   ) {
     this.state = { ...initial.state };
-    this.a4Hz = initial.a4Hz;
     this.capo = initial.capo;
     this.accidental = initial.accidental;
     this.presetId = initial.presetId;
@@ -172,12 +169,10 @@ export class ToneView {
   }
 
   setSettings(settings: {
-    a4Hz: number;
     capo: number;
     accidental: Accidental;
     presetId: string;
   }): void {
-    this.a4Hz = settings.a4Hz;
     this.capo = settings.capo;
     this.accidental = settings.accidental;
     this.presetId = settings.presetId;
@@ -202,7 +197,7 @@ export class ToneView {
 
   private renderAll(): void {
     const note = midiToNoteName(this.state.midi, this.accidental);
-    const freq = midiToFrequency(this.state.midi, this.a4Hz);
+    const freq = midiToFrequency(this.state.midi);
     this.noteNameEl.textContent = note.name;
     this.noteOctaveEl.textContent = String(note.octave);
     this.freqEl.textContent = `${freq.toFixed(1)} Hz`;

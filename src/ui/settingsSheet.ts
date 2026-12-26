@@ -1,12 +1,9 @@
 import type { Accidental } from '../audio/music';
-import type { Sensitivity } from '../audio/tunerEngine';
 import { ICONS } from './icons';
 
 export interface SheetSettings {
-  a4Hz: number;
   capo: number;
   accidental: Accidental;
-  sensitivity: Sensitivity;
   wakeLock: boolean;
   haptic: boolean;
 }
@@ -25,10 +22,8 @@ export class SettingsSheet {
   private readonly wakeLockSupported: boolean;
   private readonly callbacks: SettingsSheetCallbacks;
 
-  private readonly a4ReadoutEl: HTMLElement;
   private readonly capoReadoutEl: HTMLElement;
   private readonly accSegEl: HTMLElement;
-  private readonly sensSegEl: HTMLElement;
   private readonly wakeSwitchEl: HTMLButtonElement;
   private readonly hapticSwitchEl: HTMLButtonElement;
 
@@ -52,15 +47,6 @@ export class SettingsSheet {
         </div>
         <div class="sheet-list">
           <div class="sheet-row">
-            <span class="sheet-row-title">A4 Pitch</span>
-            <div class="a4-control">
-              <button type="button" class="mini-btn a4-dec" aria-label="Decrease A4">−</button>
-              <button type="button" class="a4-readout tabular" title="Reset to 440 Hz">${this.state.a4Hz}Hz</button>
-              <button type="button" class="mini-btn a4-inc" aria-label="Increase A4">+</button>
-            </div>
-          </div>
-
-          <div class="sheet-row">
             <span class="sheet-row-title">Capo</span>
             <div class="a4-control">
               <button type="button" class="mini-btn capo-dec" aria-label="Decrease capo fret">−</button>
@@ -72,11 +58,6 @@ export class SettingsSheet {
           <div class="sheet-row">
             <span class="sheet-row-title">Notation</span>
             <div class="segmented acc-seg"></div>
-          </div>
-
-          <div class="sheet-row">
-            <span class="sheet-row-title">Sensitivity</span>
-            <div class="segmented sens-seg"></div>
           </div>
 
           <div class="sheet-row">
@@ -97,10 +78,8 @@ export class SettingsSheet {
       </div>
     `;
 
-    this.a4ReadoutEl = this.el.querySelector('.a4-readout')!;
     this.capoReadoutEl = this.el.querySelector('.capo-readout')!;
     this.accSegEl = this.el.querySelector('.acc-seg')!;
-    this.sensSegEl = this.el.querySelector('.sens-seg')!;
     this.wakeSwitchEl = this.el.querySelector('.wake-switch')!;
     this.hapticSwitchEl = this.el.querySelector('.haptic-switch')!;
 
@@ -108,16 +87,6 @@ export class SettingsSheet {
       if (e.target === this.el) this.close();
     });
     this.el.querySelector('.close-btn')!.addEventListener('click', () => this.close());
-
-    this.el.querySelector('.a4-dec')!.addEventListener('click', () => {
-      this.setA4(this.state.a4Hz - 1);
-    });
-    this.el.querySelector('.a4-inc')!.addEventListener('click', () => {
-      this.setA4(this.state.a4Hz + 1);
-    });
-    this.a4ReadoutEl.addEventListener('click', () => {
-      this.setA4(440);
-    });
 
     this.el.querySelector('.capo-dec')!.addEventListener('click', () => {
       this.setCapo(this.state.capo - 1);
@@ -143,7 +112,6 @@ export class SettingsSheet {
     });
 
     this.renderAccidental();
-    this.renderSensitivity();
   }
 
   open(): void {
@@ -154,14 +122,6 @@ export class SettingsSheet {
   close(): void {
     this.el.classList.remove('open');
     this.el.setAttribute('aria-hidden', 'true');
-  }
-
-  private setA4(value: number): void {
-    const next = Math.min(450, Math.max(430, Math.round(value)));
-    if (next === this.state.a4Hz) return;
-    this.state.a4Hz = next;
-    this.a4ReadoutEl.textContent = `${next}Hz`;
-    this.emitChange();
   }
 
   private setCapo(value: number): void {
@@ -190,28 +150,6 @@ export class SettingsSheet {
         this.emitChange();
       });
       this.accSegEl.appendChild(btn);
-    }
-  }
-
-  private renderSensitivity(): void {
-    this.sensSegEl.innerHTML = '';
-    const items: { id: Sensitivity; label: string }[] = [
-      { id: 'low', label: 'Low' },
-      { id: 'medium', label: 'Med' },
-      { id: 'high', label: 'High' },
-    ];
-    for (const item of items) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `seg-btn${this.state.sensitivity === item.id ? ' active' : ''}`;
-      btn.textContent = item.label;
-      btn.addEventListener('click', () => {
-        if (this.state.sensitivity === item.id) return;
-        this.state.sensitivity = item.id;
-        this.renderSensitivity();
-        this.emitChange();
-      });
-      this.sensSegEl.appendChild(btn);
     }
   }
 
